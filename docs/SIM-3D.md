@@ -18,6 +18,34 @@ Nothing in it is new information. It reads what the flat field reads:
 A break is one unit of time and each secondary move one more. The scrub bar
 covers all of it. A man tapped on the field is followed as he runs.
 
+## Their break
+
+**Their break** under the controls puts the other team on the field, from the
+far end, in blue, on the same clock (`simOppChoices`, `simSetOpp`). The coach
+picks what they run:
+
+| Choice | Offered when | What it is |
+|---|---|---|
+| The five logged on this point | A team is in the right pit and the five is logged | `theirFiveNow()`, basis `logged` |
+| Where they plant most | Three or more fives logged (`GHOST_MIN`) | `theirFiveNow()`, basis `likely` |
+| The read | `nextRead()` has a call, three or more logged | That call, planted by the app's rule |
+| What if they run … | Always, for every call with a five on this field | That call, planted by the app's rule |
+
+A watched game offers only the what-ifs: there is no "you" on that field.
+Their runs come from `runsForPlants(layout, plants)`, the routing `breakPaths`
+uses, turned to their end. A named call for them is the app's five for that
+call and the note says so: their real five may stand differently.
+
+**Open lines** counts, at the moment on screen, the pairs of men with no
+bunker footprint between them (`simOpen`): a bunker either man stands in or
+against is his cover, not a block. It is the flat test Sightlines makes, never
+a height test. Their own lane is drawn only from a bunker he has logged them
+shooting from three times or more (`teamLanes`, `PREP_MIN`), and only once the
+man is planted there.
+
+The view never says who is shot, who wins, or any odds. They have no secondary
+moves: the app does not invent one.
+
 ## Secondary moves
 
 `then` and `then2` are bunker ids on the man's `S.direct` row, per field and

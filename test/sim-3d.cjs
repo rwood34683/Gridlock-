@@ -54,7 +54,7 @@ const {chromium}=require("playwright-core"),{launchOptions}=require("../scripts/
    assert.equal(await p.evaluate(()=>document.getElementById("root").closest("[inert]")!==null||document.getElementById("root").inert||[...document.body.children].filter(c=>c.id!=="sim3d"&&c.tagName!=="SCRIPT").every(c=>c.inert)),true,"everything under it is inert");
    const st=await p.evaluate(()=>sim3d.state());
    assert.equal(st.total,3,"the break and two moves");assert.equal(st.playing,false,"reduced motion opens it paused");assert.equal(st.T,0);
-   assert.match(await p.locator("#sim3d .sim-note").innerText(),/makers' listed sizes, not measured/);
+   assert.match(await p.locator("#sim3d .sim-note").last().innerText(),/makers' listed sizes, not measured/);
    assert.match(await p.locator("#sim-look").innerText(),/Whole field/);
    await p.keyboard.press("Escape");
    assert.equal(await p.locator("#sim3d").count(),0);
@@ -146,6 +146,50 @@ const {chromium}=require("playwright-core"),{launchOptions}=require("../scripts/
    assert.ok(Math.abs(top-0.76*3.28084)<0.001,"a snake beam stands at its listed height");
    assert.equal(r.flat.flat,true,"a kind with no listed height is drawn flat, never guessed");
   });
+  await check("Their break runs a call he picks from the other end, in blue, with the open lines counted and no winner said",async p=>{
+   await p.locator("#sim3d-open").click();
+   assert.equal(await p.evaluate(()=>sim3d.state().them.length),0,"nobody until he picks");
+   assert.equal(await p.locator("#sim-lines").isVisible(),false);assert.equal(await p.locator("#sim-open").isVisible(),false);
+   const opts=await p.locator("#sim-opp option").allInnerTexts();
+   assert.match(opts[0],/Nobody/);assert.ok(opts.some(o=>/What if they run Blitz/.test(o)));
+   assert.ok(!opts.some(o=>/the read|logged/.test(o)),"no read and no five is offered with nobody in the right pit");
+   await p.locator("#sim-opp").selectOption("call:blitz");
+   const r=await p.evaluate(()=>{sim3d.seek(0);const a=sim3d.state();sim3d.seek(1);const b=sim3d.state();return {a,b,W:fieldW(),end:ourEnd(),plants:BREAK_PLANTS[S.layoutKey].blitz,twins:BREAK_PLANTS[S.layoutKey].blitz.map(mirrorBunkerId),at:BREAK_PLANTS[S.layoutKey].blitz.map(id=>{const t=curLayout().bunkers.find(x=>x.id===mirrorBunkerId(id));return [t.x,t.y];})};});
+   assert.equal(r.end,"left");assert.equal(r.a.them.length,5);
+   r.a.them.forEach(m=>assert.ok(m.xy[0]>r.W-5,"their man "+m.id+" starts at the far end"));
+   r.a.men.forEach(m=>assert.ok(m.xy[0]<5,"yours start at your end"));
+   assert.deepEqual(r.b.them.map(m=>m.bunker),r.twins,"they plant on the twins of the call's five");
+   r.b.them.forEach((m,i)=>assert.ok(Math.hypot(m.xy[0]-r.at[i][0],m.xy[1]-r.at[i][1])<6,"their man "+m.id+" is at his bunker"));
+   assert.match(await p.locator("#sim-oppnote").innerText(),/as the app plants it on this field\. Their real five may stand differently/);
+   assert.match(await p.locator("#sim-open").innerText(),/^Open lines now: \d of your 5 on theirs · \d of their 5 on yours$/);
+   // The count is the pairs with nothing between them, checked against the field's own boxes.
+   const chk=await p.evaluate(()=>{const st=sim3d.state(),L=curLayout().bunkers;const own=(o,q)=>bunkerBoxes(o).some(k=>Math.abs(q[0]-k.x)<=k.w/2+1.5&&Math.abs(q[1]-k.y)<=k.h/2+1.5);const open=(a,c)=>!L.some(o=>!own(o,a)&&!own(o,c)&&bunkerBoxes(o).some(k=>segHitsBox(a[0],a[1],c[0],c[1],k.x,k.y,k.w/2,k.h/2)));const want=[];st.men.forEach(a=>st.them.forEach(c=>{if(open(a.xy,c.xy))want.push([a.id,c.id]);}));return {want,got:st.open};});
+   assert.deepEqual(chk.got,chk.want);
+   assert.doesNotMatch(await p.locator("#sim3d").innerText(),/\bwins?\b|\bwon\b|shot out|eliminat|%|odds/i,"it never says who wins or gives odds");
+   // A tap on one of theirs follows him; Open lines switches off; Nobody clears them.
+   const box=await p.locator("#sim-canvas").boundingBox(),t=await p.evaluate(()=>{const st=sim3d.state(),o=st.hits.filter(h=>h.kind!=="t");const far=h=>Math.min(...o.map(q=>Math.hypot(q.x-h.x,q.y-h.y)));return st.hits.filter(h=>h.kind==="t").sort((a,c)=>far(c)-far(a))[0];});
+   await p.mouse.click(box.x+t.x,box.y+t.y);
+   assert.match(await p.locator("#sim-look").innerText(),new RegExp("Their man "+t.id));
+   await p.locator("#sim-lines").click();assert.equal(await p.evaluate(()=>sim3d.state().lines),false);
+   await p.locator("#sim-opp").selectOption("");
+   const end=await p.evaluate(()=>sim3d.state());assert.equal(end.them.length,0);assert.equal(end.view.follow,null,"the view lets go of a man who is gone");
+  });
+  await check("their logged five, the read and their logged lanes are offered only from what was logged",async p=>{
+   const info=await p.evaluate(()=>{
+    const team=boardTeam("Rejects");setPitTeam("right",team);if(!curMatch().vs)playPit();
+    const L=curLayout(),far=L.bunkers.filter(b=>b.x>fieldW()/2+15).slice(0,5).map(b=>b.id);
+    S.theirPick=far.slice();logTheirFive("right");
+    return {team:pitOf("right").name,far,vs:matchVs()};});
+   await p.locator("#sim3d-open").click();
+   const opts=await p.locator("#sim-opp option").allInnerTexts();
+   assert.ok(opts.some(o=>o===info.team+": the five logged on this point"),opts.join(" | "));
+   assert.ok(!opts.some(o=>/the read/.test(o)),"no read under three logged calls");
+   await p.locator("#sim-opp").selectOption("five");await p.evaluate(()=>sim3d.seek(1));
+   const st=await p.evaluate(()=>sim3d.state());
+   assert.deepEqual(st.them.map(m=>m.bunker).sort(),info.far.slice().sort(),"they plant on the bunkers he tapped");
+   assert.ok(st.them.every(m=>m.lane===null),"no lane of theirs is drawn that he never logged");
+   assert.match(await p.locator("#sim-oppnote").innerText(),/as you logged it on this point/);
+  });
   await check("with no call picked it says so and opens nothing",async p=>{
    await p.evaluate(()=>openSim3d());
    assert.equal(await p.locator("#sim3d").count(),0);assert.match(await root(p),/Pick the call first/);
@@ -153,7 +197,10 @@ const {chromium}=require("playwright-core"),{launchOptions}=require("../scripts/
   for(const [w,h] of [[390,844],[320,568],[768,1024],[844,390],[1180,820]])
    await check(`${w}x${h} every control is a 44 px target on screen and the field has room`,async p=>{
     await setMoves(p);await p.locator("#sim3d-open").click();await p.evaluate(()=>sim3d.seek(1.4));
-    const r=await p.evaluate(()=>({b:[...document.querySelectorAll("#sim3d button,#sim3d input")].map(e=>{const q=e.getBoundingClientRect();return {n:e.getAttribute("aria-label")||e.textContent,w:q.width,h:q.height,l:q.left,r:q.right,t:q.top,b:q.bottom};}),c:document.getElementById("sim-canvas").getBoundingClientRect().toJSON(),vw:innerWidth,vh:innerHeight,sw:document.getElementById("sim3d").scrollWidth}));
+    // With their break on, every control the view has is showing.
+    await p.locator("#sim-opp").selectOption("call:blitz");
+    assert.equal(await p.locator("#sim-lines").isVisible(),true);
+    const r=await p.evaluate(()=>({b:[...document.querySelectorAll("#sim3d button,#sim3d input,#sim3d select")].map(e=>{const q=e.getBoundingClientRect();return {n:e.getAttribute("aria-label")||e.textContent,w:q.width,h:q.height,l:q.left,r:q.right,t:q.top,b:q.bottom};}),c:document.getElementById("sim-canvas").getBoundingClientRect().toJSON(),vw:innerWidth,vh:innerHeight,sw:document.getElementById("sim3d").scrollWidth}));
     r.b.forEach(b=>{assert.ok(b.w>=43.5&&b.h>=43.5,b.n+" is 44 px");assert.ok(b.l>=0&&b.r<=r.vw+0.5&&b.t>=0&&b.b<=r.vh+0.5,b.n+" is on screen");});
     assert.ok(r.c.height>=120&&r.c.width>=r.vw*0.8,"the field has room: "+r.c.height);
     assert.ok(r.sw<=r.vw,"no sideways scroll");

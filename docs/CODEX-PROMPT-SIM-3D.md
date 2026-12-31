@@ -34,6 +34,19 @@ implementation, and do not add a 3D library.
 - `window.sim3d` (`state()`, `seek(T)`, `point([x,y,z])`, `heights`, `mesh`)
   is the test hook.
 
+**Their break** in the 3D view (`simOppChoices`, `simSetOpp`, `simOpen`):
+
+- A picker under the controls runs the other team from the far end in blue:
+  the five logged on this point, where they plant most, the call the read
+  expects, or any call as a what-if. A watched game offers only what-ifs.
+- Their runs come from `runsForPlants(layout, plants)`, extracted from
+  `breakPaths`. Do not write a second router.
+- **Open lines** counts pairs of men with no bunker footprint between them at
+  the moment on screen. Flat, as Sightlines judges a lane; never a height test.
+- Their lane is drawn only where it was logged three times or more.
+- It never says who is shot, who wins, or any odds, and never invents a move
+  or a lane for them. Keep it that way.
+
 **Secondary moves** (`then`, `then2` on a man's `S.direct` row):
 
 - Set from **Then** on his row in Direct the five, only through
@@ -67,7 +80,7 @@ implementation, and do not add a 3D library.
 - `web/index.html`: all of the code above (search for "The break in 3D" and
   "Secondary moves"), two Help answers in `HELP_Q`, two lines in
   `HELP.playbook.how`.
-- `test/sim-3d.cjs`: twelve checks. Registered as `sim-3d` in
+- `test/sim-3d.cjs`: fourteen checks. Registered as `sim-3d` in
   `scripts/run-checks.js`.
 - `docs/SIM-3D.md`: the design and the height table.
 - `CLAUDE.md`: item 96.
@@ -93,8 +106,8 @@ implementation, and do not add a 3D library.
 
 1. Replace listed heights with measured ones when the owner supplies a spec
    sheet or tape measurements.
-2. Show their five in the 3D view, from the five logged on this point or the
-   counted ghost (`theirFiveNow()`), in blue squares as the Scout field does.
+2. Their counted rotations (`theirMoves`) as moves after the break in the 3D
+   view, with the count shown.
 3. Timing for a secondary move (on a count, or on a call), if the owner wants
    more than "after the five are set".
 4. The same 3D view for a watched game on Scout.

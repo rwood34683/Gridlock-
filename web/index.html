@@ -1663,8 +1663,14 @@ function breakPaths(layoutKey, scriptKey){
   // Nor does a field he built: the old typed shapes were drawn for a measured
   // field, and on his they end on open ground.
   if(!plants || !layout) return isMine(scriptKey) || (layout && layout.mine) ? [] : fallback;
+  return runsForPlants(layout, plants) || (isMine(scriptKey) || layout.mine ? [] : fallback);   // null: layout changed under us
+}
+// The runs for five plants on a layout, from the left end: breakPaths' own
+// routing, also what the 3D view runs the other team's five with. Null when
+// a plant is not a bunker on this field.
+function runsForPlants(layout, plants){
   const targets = plants.map(id => layout.bunkers.find(b => b.id === id));
-  if(targets.some(t => !t)) return isMine(scriptKey) || layout.mine ? [] : fallback;   // layout changed under us
+  if(targets.some(t => !t)) return null;
 
   // All five break from the station at the centre of their own back line —
   // that is where an Xball point starts, not spread across the whole width.
@@ -14781,10 +14787,72 @@ function simScene(){
   });
   return {L, W: fieldW(L), H: fieldH(L), end: ourEnd(), name: breakName(), field: L.name,
     bunkers: L.bunkers.map(b => ({b, mesh: simMesh(b), paint: SIM_PAINT[b.c === "r" ? "r" : b.c === "b" ? "b" : "n"], top: simHeightFt(b)})),
-    men, phases: Math.max(0, ...men.map(m => m.legs.length)),
+    men, them: [], opp: "", oppNote: "", phases: Math.max(0, ...men.map(m => m.legs.length)),
     unlisted: [...new Set(L.bunkers.filter(b => !BUNKER_LISTED_M[b.n]).map(b => b.n))]};
 }
 const simTotal = sc => 1 + sc.phases;
+/* Their side of the 3D view. The coach picks what they run: the five he
+ * logged on this point, where they plant most, the call the read expects, or
+ * any call he names ("what if they run Blitz"). They break from the other
+ * end on the same clock, routed by the break's own router. Nothing here says
+ * who wins a point or who is shot: it shows where ten men are and which
+ * lines between them are open over the flat footprints, as Sightlines does.
+ * Their lanes are drawn only where he has logged them three times or more. */
+function simOppChoices(){
+  const out = [{v: "", label: "Nobody: your five alone"}];
+  const named = !watchedMatch(S.matchId) && pitNamed("right"), team = named ? pitOf("right").name : "";
+  if(named){
+    const five = theirFiveNow("right");
+    if(five && five.ids.length) out.push({v: "five", label: five.basis === "logged" ? `${team}: the five logged on this point` : `${team}: where they plant most (${five.n} fives logged)`});
+    const rd = nextRead("right");
+    if(rd && !rd.thin && rd.call && plantIdsFor(rd.call)) out.push({v: "read:" + rd.call, label: `${team}: the read, ${callName(rd.call)} (${rd.n} of ${rd.of} ${rd.basis})`});
+  }
+  playKeys().filter(k => plantIdsFor(k)).forEach(k => out.push({v: "call:" + k, label: `What if they run ${callName(k)}`}));
+  return out;
+}
+function simSetOpp(v){
+  if(!sim) return;
+  const sc = sim.sc, L = sc.L, theirEnd = sc.end === "right" ? "left" : "right";
+  sc.them = []; sc.opp = ""; sc.oppNote = "";
+  let plants = null, note = "";
+  if(v === "five"){
+    // Logged and likely fives are bunkers as they stand on the field now;
+    // the router works from the left end, so a five at the right end is
+    // routed as its twins and turned back.
+    const five = theirFiveNow("right");
+    if(five) plants = five.ids.map(id => theirEnd === "right" ? mirrorBunkerId(id) : id);
+    note = five && five.basis === "logged" ? "Their five as you logged it on this point." : "Where they plant most, counted from the fives you logged. Not a call they named.";
+  } else if(v.startsWith("read:") || v.startsWith("call:")){
+    const k = v.slice(5); plants = plantIdsFor(k);
+    note = `${callName(k)} as the app plants it on this field. Their real five may stand differently.`;
+  }
+  const runs = plants && runsForPlants(L, plants);
+  if(runs){
+    const team = !watchedMatch(S.matchId) && pitNamed("right") ? pitOf("right").name : "";
+    // Their logged lanes, most logged first, by the bunker the paint came from.
+    const lanes = team ? teamLanes(team).filter(l => l.n >= PREP_MIN).map(l => ({from: shownBunker(l.from), to: shownBunker(l.to), n: l.n})) : [];
+    sc.them = runs.map(r => {
+      const turn = q => theirEnd === "right" ? mirrorFt(q) : q;
+      const p = {...r, from: turn(r.from), to: turn(r.to), via: (r.via || []).map(turn)};
+      const bunker = theirEnd === "right" ? mirrorBunkerId(r.bunker) : r.bunker;
+      return {id: r.id, them: true, p, d: {}, who: null, legs: [], bunker, lane: lanes.find(l => l.from === bunker) || null};
+    });
+    sc.opp = v; sc.oppNote = note;
+  } else if(v) sc.oppNote = "That five is not on this field.";
+  if(sim.view.pick && sim.view.pick.startsWith("t:")){ sim.view.pick = null; sim.view.follow = null; sim.view.label = "A spot on the field"; }
+  simDraw();
+}
+// Is the straight line between two men open over the flat footprints? A
+// bunker either man is standing in or against is his own cover, not a block.
+function simOpen(a, c, list){
+  const mine = (o, q) => bunkerBoxes(o).some(k => Math.abs(q[0] - k.x) <= k.w / 2 + 1.5 && Math.abs(q[1] - k.y) <= k.h / 2 + 1.5);
+  return !list.some(o => !mine(o, a) && !mine(o, c) && bunkerBoxes(o).some(k => segHitsBox(a[0], a[1], c[0], c[1], k.x, k.y, k.w / 2, k.h / 2)));
+}
+function simOpenLines(now, foe){
+  const list = sim.sc.L.bunkers, out = [];
+  now.forEach(a => foe.forEach(c => { if(simOpen(a.s.xy, c.s.xy, list)) out.push([a, c]); }));
+  return out;
+}
 // Where a man is at time T: the break runs 0–1, each secondary move one more.
 function simManAt(m, T){
   const along = (pts, u) => { const seg = (pts.length - 1) * u, i = Math.min(pts.length - 2, Math.floor(seg)), f = seg - i; return [lerp(pts[i][0], pts[i + 1][0], f), lerp(pts[i][1], pts[i + 1][1], f)]; };
@@ -14841,8 +14909,8 @@ function simDraw(){
   if(!sim) return;
   const cv = sim.cv, g = cv.getContext("2d"), dpr = sim.dpr, w = cv.width / dpr, h = cv.height / dpr, sc = sim.sc, v = sim.view;
   // A man he is looking at is followed, so the view stays on him as he runs.
-  const now = sc.men.map(m => ({m, s: simManAt(m, sim.T)}));
-  if(v.follow){ const hit = now.find(o => o.m.id === v.follow); if(hit) v.at = [hit.s.xy[0], hit.s.xy[1], SIM_MAN_M * SIM_FT * 0.55]; }
+  const now = sc.men.map(m => ({m, s: simManAt(m, sim.T)})), foe = sc.them.map(m => ({m, s: simManAt(m, sim.T)}));
+  if(v.follow){ const hit = (String(v.pick || "").startsWith("t:") ? foe : now).find(o => o.m.id === v.follow); if(hit) v.at = [hit.s.xy[0], hit.s.xy[1], SIM_MAN_M * SIM_FT * 0.55]; }
   const cam = simCamera(v, w, h);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = "#0b0c0d"; g.fillRect(0, 0, w, h);
@@ -14861,9 +14929,10 @@ function simDraw(){
     track(pts, "rgba(0,0,0,.7)", 4.2); track(pts, "#e5342f", 2);
     m.legs.forEach(l => { track(l.pts, "rgba(0,0,0,.7)", 3.6); track(l.pts, "#e5342f", 1.6, [6, 5]); });
   });
+  sc.them.forEach(m => { const pts = [m.p.from, ...(m.p.via || []), m.p.to]; track(pts, "rgba(0,0,0,.7)", 4.2); track(pts, "#3d8bff", 2); });
   // Bunkers and men, far ones first.
   const things = sc.bunkers.map(o => ({kind: "b", o, z: (cam.point([o.b.x, o.b.y, o.top / 2]) || {z: -1}).z}))
-    .concat(now.map(o => ({kind: "m", o, z: (cam.point([o.s.xy[0], o.s.xy[1], 3]) || {z: -1}).z})))
+    .concat(now.concat(foe).map(o => ({kind: "m", o, z: (cam.point([o.s.xy[0], o.s.xy[1], 3]) || {z: -1}).z})))
     .filter(t => t.z > 0).sort((a, c) => c.z - a.z);
   sim.hits = [];
   things.forEach(t => {
@@ -14887,12 +14956,12 @@ function simDraw(){
       g.beginPath(); g.ellipse(foot.x, foot.y, wide * 0.7, wide * 0.28, 0, 0, Math.PI * 2); g.fillStyle = "rgba(0,0,0,.5)"; g.fill();
       const rr = wide / 2;
       g.beginPath(); g.moveTo(foot.x - rr, foot.y); g.lineTo(foot.x - rr, head.y + tall * 0.3); g.arc(foot.x, head.y + tall * 0.3, rr, Math.PI, 0); g.lineTo(foot.x + rr, foot.y); g.closePath();
-      g.fillStyle = "#ad1515"; g.fill(); g.strokeStyle = "#efedeb"; g.lineWidth = 1.2; g.stroke();
-      g.beginPath(); g.arc(foot.x, head.y + tall * 0.12, rr * 0.8, 0, Math.PI * 2); g.fillStyle = "#e5252a"; g.fill(); g.stroke();
+      g.fillStyle = m.them ? "#1f4f9c" : "#ad1515"; g.fill(); g.strokeStyle = "#efedeb"; g.lineWidth = 1.2; g.stroke();
+      g.beginPath(); g.arc(foot.x, head.y + tall * 0.12, rr * 0.8, 0, Math.PI * 2); g.fillStyle = m.them ? "#3d8bff" : "#e5252a"; g.fill(); g.stroke();
       g.fillStyle = "#fff"; g.font = `700 ${Math.max(10, Math.min(18, tall * 0.34))}px system-ui,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
       g.fillText(String(m.id), foot.x, head.y + tall * 0.6);
-      sim.hits.push({kind: "m", id: m.id, x: foot.x, y: head.y + tall * 0.5, z: foot.z, at: [s.xy[0], s.xy[1], top * 0.55], label: `Man ${m.id}${m.who ? " · " + manTag(m.who) : ""}`});
-      if(sim.view.pick === "m:" + m.id){ g.beginPath(); g.arc(foot.x, head.y + tall * 0.5, Math.max(14, tall * 0.7), 0, Math.PI * 2); g.strokeStyle = "#fff"; g.lineWidth = 1.6; g.setLineDash([4, 4]); g.stroke(); g.setLineDash([]); }
+      sim.hits.push({kind: m.them ? "t" : "m", id: m.id, x: foot.x, y: head.y + tall * 0.5, z: foot.z, at: [s.xy[0], s.xy[1], top * 0.55], label: m.them ? `Their man ${m.id}` : `Man ${m.id}${m.who ? " · " + manTag(m.who) : ""}`});
+      if(sim.view.pick === (m.them ? "t:" : "m:") + m.id){ g.beginPath(); g.arc(foot.x, head.y + tall * 0.5, Math.max(14, tall * 0.7), 0, Math.PI * 2); g.strokeStyle = "#fff"; g.lineWidth = 1.6; g.setLineDash([4, 4]); g.stroke(); g.setLineDash([]); }
     }
   });
   // Lanes, last and in white over black, so they read against both paints.
@@ -14910,6 +14979,19 @@ function simDraw(){
     };
     lane(m.d.shot, false);
     if(m.d.shot2) lane(m.d.shot2, true);
+  });
+  // Their lanes: only one he has logged three times or more from the bunker
+  // the man is planted on, and only once he is there.
+  if(sim.lanes && sim.T >= 1) foe.forEach(({m, s}) => {
+    const o = m.lane && sc.bunkers.find(x => x.b.id === m.lane.to); if(!o) return;
+    const gun = EYE_STANDING_M * SIM_FT, from = [s.xy[0], s.xy[1], gun], to = [o.b.x, o.b.y, Math.min(gun, o.top || gun)];
+    line(from, to, "rgba(0,0,0,.6)", 4); line(from, to, "#fff", 1.8, [1, 5]);
+  });
+  // Open lines between the two fives at this moment, over flat footprints.
+  sim.open = foe.length ? simOpenLines(now, foe) : [];
+  if(sim.lines) sim.open.forEach(([a, c]) => {
+    const z = EYE_STANDING_M * SIM_FT, from = [a.s.xy[0], a.s.xy[1], z], to = [c.s.xy[0], c.s.xy[1], z];
+    line(from, to, "rgba(0,0,0,.55)", 2.6); line(from, to, "rgba(255,255,255,.85)", 1, [3, 4]);
   });
   simSay();
 }
@@ -14929,6 +15011,14 @@ function simSay(){
   if(document.activeElement !== sl || sim.playing) sl.value = String(Math.round(T / total * 1000));
   sl.setAttribute("aria-valuetext", phase);
   el.querySelector("#sim-lanes").setAttribute("aria-pressed", String(!!sim.lanes));
+  const ln = el.querySelector("#sim-lines"), op = el.querySelector("#sim-open"), on = sc.them.length > 0;
+  ln.hidden = !on; ln.setAttribute("aria-pressed", String(!!sim.lines));
+  op.hidden = !on;
+  if(on){
+    const mine = new Set(sim.open.map(o => o[0].m.id)).size, theirs = new Set(sim.open.map(o => o[1].m.id)).size;
+    op.textContent = `Open lines now: ${mine} of your ${sc.men.length} on theirs · ${theirs} of their ${sc.them.length} on yours`;
+  }
+  el.querySelector("#sim-oppnote").textContent = sc.oppNote;
 }
 function simTick(now){
   if(!sim || !sim.playing) return;
@@ -14966,12 +15056,12 @@ function simView(what, n){
 // A tap looks at what is under it: a man, a bunker, or the ground.
 function simTap(x, y){
   if(!sim) return;
-  const near = (sim.hits || []).map(h => ({h, d: Math.hypot(h.x - x, h.y - y) - (h.kind === "m" ? 8 : 0)})).filter(o => o.d < 34).sort((a, c) => a.d - c.d)[0];
+  const near = (sim.hits || []).map(h => ({h, d: Math.hypot(h.x - x, h.y - y) - (h.kind !== "b" ? 8 : 0)})).filter(o => o.d < 34).sort((a, c) => a.d - c.d)[0];
   const v = sim.view;
   if(near){
     const h = near.h;
-    v.at = h.at.slice(); v.label = h.label; v.pick = h.kind + ":" + h.id; v.follow = h.kind === "m" ? h.id : null;
-    v.dist = Math.min(v.dist, h.kind === "m" ? 38 : 46);
+    v.at = h.at.slice(); v.label = h.label; v.pick = h.kind + ":" + h.id; v.follow = h.kind !== "b" ? h.id : null;
+    v.dist = Math.min(v.dist, h.kind !== "b" ? 38 : 46);
   } else {
     const box = sim.cv.getBoundingClientRect(), gpt = simCamera(v, box.width, box.height).ground(x, y);
     if(!gpt) return;
@@ -14984,6 +15074,7 @@ function simKey(e){
   if(!sim) return;
   const k = e.key, t = e.target, typing = t && t.tagName === "INPUT";
   if(k === "Escape"){ e.preventDefault(); e.stopPropagation(); return closeSim3d(); }
+  if(t && t.tagName === "SELECT") return;                               // the picker's own keys
   if(typing && (k === "ArrowLeft" || k === "ArrowRight")) return;      // the scrub bar's own keys
   const onButton = t && t.tagName === "BUTTON";
   if(k === " " && !onButton){ e.preventDefault(); return simPlay(!sim.playing); }
@@ -15014,12 +15105,16 @@ window.openSim3d = () => {
     #sim3d button[aria-pressed="true"]{background:#ad1515;border-color:#e5252a;color:#fff}
     #sim3d #sim-go{background:#ad1515;border-color:#e5252a;color:#fff;min-width:110px}
     #sim3d input[type=range]{flex:1;min-width:120px;height:44px;accent-color:#e5252a}
+    #sim3d select{flex:1;min-width:0;min-height:44px;padding:6px 10px;border-radius:10px;border:1px solid #3a3f43;background:#17191b;color:#efedeb;font:inherit}
+    #sim3d .sim-lab{font-size:13px;font-weight:700;color:#3d8bff}
+    #sim3d [hidden]{display:none}
+    #sim3d .sim-note:empty{display:none}
     #sim3d .sim-note{margin:0;font-size:12.5px;color:#ff5a52;line-height:1.35}
     @media (orientation:landscape) and (max-height:520px){#sim3d .sim-note{display:none}}
   </style>
   <div class="sim-top"><b>${esc(sc.name)} · ${esc(sc.field)}</b><button type="button" id="sim-close">Close</button></div>
   <div class="sim-stage"><canvas id="sim-canvas" tabindex="0" role="img" aria-label="The break in 3D. Drag to turn the view, pinch or use the buttons to zoom, tap a bunker or a man to look at it."></canvas>
-    <div class="sim-say" aria-live="polite"><span id="sim-phase"></span><span id="sim-look"></span></div></div>
+    <div class="sim-say" aria-live="polite"><span id="sim-phase"></span><span id="sim-look"></span><span id="sim-open" hidden></span></div></div>
   <div class="sim-row"><button type="button" id="sim-go" aria-pressed="false">Play</button>
     <input type="range" id="sim-scrub" min="0" max="1000" value="0" aria-label="Where the break has got to"/>
     <button type="button" id="sim-speed" aria-label="Speed: full">1×</button></div>
@@ -15027,17 +15122,21 @@ window.openSim3d = () => {
     <button type="button" data-v="yaw:-0.26" aria-label="Turn left">↶</button><button type="button" data-v="yaw:0.26" aria-label="Turn right">↷</button>
     <button type="button" data-v="pitch:0.14" aria-label="Look from higher">▲</button><button type="button" data-v="pitch:-0.14" aria-label="Look from lower">▼</button>
     <button type="button" data-v="zoom:0.8" aria-label="Closer">+</button><button type="button" data-v="zoom:1.25" aria-label="Further away">−</button>
-    <button type="button" data-v="fit:0">Whole field</button><button type="button" id="sim-lanes" aria-pressed="true">Lanes</button></div>
+    <button type="button" data-v="fit:0">Whole field</button><button type="button" id="sim-lanes" aria-pressed="true">Lanes</button><button type="button" id="sim-lines" aria-pressed="true" hidden>Open lines</button></div>
+  <div class="sim-row"><label for="sim-opp" class="sim-lab">Their break</label><select id="sim-opp">${simOppChoices().map(o => `<option value="${esc(o.v)}">${esc(o.label)}</option>`).join("")}</select></div>
+  <p class="sim-note" id="sim-oppnote"></p>
   <p class="sim-note">Bunker heights are the makers' listed sizes, not measured${sc.unlisted.length ? `; ${esc(sc.unlisted.join(", "))} has none listed and is drawn flat` : ""}. A picture of the break, not what a man can see.</p>`;
   const back = document.activeElement;
   const under = [...document.body.children].filter(c => c.tagName !== "SCRIPT" && !c.inert);
   under.forEach(c => { c.inert = true; });
   document.body.appendChild(el);
   const cv = el.querySelector("#sim-canvas");
-  sim = {el, cv, sc, back, under, T: 0, playing: false, raf: 0, last: 0, speed: 1, lanes: true, dpr: 1, hits: [], view: {...simFit(sc), pick: null}, ptr: new Map(), moved: 0};
+  sim = {el, cv, sc, back, under, T: 0, playing: false, raf: 0, last: 0, speed: 1, lanes: true, lines: true, open: [], dpr: 1, hits: [], view: {...simFit(sc), pick: null}, ptr: new Map(), moved: 0};
   el.querySelector("#sim-close").onclick = () => closeSim3d();
   el.querySelector("#sim-go").onclick = () => simPlay(!sim.playing);
   el.querySelector("#sim-lanes").onclick = () => { sim.lanes = !sim.lanes; simDraw(); };
+  el.querySelector("#sim-lines").onclick = () => { sim.lines = !sim.lines; simDraw(); };
+  el.querySelector("#sim-opp").onchange = e => simSetOpp(e.target.value);
   el.querySelector("#sim-speed").onclick = e => { sim.speed = sim.speed === 1 ? 0.5 : sim.speed === 0.5 ? 0.25 : 1; e.currentTarget.textContent = sim.speed === 1 ? "1×" : sim.speed === 0.5 ? "½×" : "¼×"; e.currentTarget.setAttribute("aria-label", "Speed: " + (sim.speed === 1 ? "full" : sim.speed === 0.5 ? "half" : "quarter")); };
   // The scrub bar holds the break wherever he drags it. Only the canvas is
   // redrawn: a finger holding a slider never has the slider rebuilt under it.
@@ -15097,10 +15196,10 @@ window.closeSim3d = () => {
 // For the suite: the scene, the clock and where a field point lands on screen.
 window.sim3d = {
   get open(){ return !!sim; },
-  state(){ return sim ? {T: sim.T, total: simTotal(sim.sc), playing: sim.playing, view: {...sim.view}, lanes: sim.lanes, men: sim.sc.men.map(m => ({id: m.id, legs: m.legs.map(l => l.bunker), ...simManAt(m, sim.T)})), hits: sim.hits.map(h => ({kind: h.kind, id: h.id, x: h.x, y: h.y})), unlisted: sim.sc.unlisted} : null; },
+  state(){ return sim ? {T: sim.T, total: simTotal(sim.sc), playing: sim.playing, view: {...sim.view}, lanes: sim.lanes, lines: sim.lines, opp: sim.sc.opp, open: sim.open.map(o => [o[0].m.id, o[1].m.id]), them: sim.sc.them.map(m => ({id: m.id, bunker: m.bunker, lane: m.lane, ...simManAt(m, sim.T)})), men: sim.sc.men.map(m => ({id: m.id, legs: m.legs.map(l => l.bunker), ...simManAt(m, sim.T)})), hits: sim.hits.map(h => ({kind: h.kind, id: h.id, x: h.x, y: h.y})), unlisted: sim.sc.unlisted} : null; },
   seek(T){ if(sim){ cancelAnimationFrame(sim.raf); sim.playing = false; sim.T = Math.max(0, Math.min(simTotal(sim.sc), T)); simDraw(); } },
   point(q){ if(!sim) return null; const r = sim.cv.getBoundingClientRect(); return simCamera(sim.view, r.width, r.height).point(q); },
-  heights: BUNKER_LISTED_M, mesh: simMesh
+  heights: BUNKER_LISTED_M, mesh: simMesh, choices: simOppChoices, setOpp: simSetOpp
 };
 
 // Repaint just the field SVGs. A full render() per frame rebuilt the entire
@@ -19964,6 +20063,7 @@ const HELP = {
          "Face and Shot set where each man looks and what he lanes. Lane 2 adds a secondary lane, drawn dashed beside the first.",
          "Then on a man's row is where he moves after he plants, and where he goes after that. The field draws it dashed and his card says it.",
          "Play it in 3D runs the break on a 3D field: the runs, each man's lanes and his moves after the break. Pause anywhere, then drag to turn the view, pinch to zoom, and tap a bunker, a man or the ground to look at it.",
+         "Their break in the 3D view runs the other team from the far end in blue: the five you logged on this point, where they plant most, the call the read expects, or any call you pick. Open lines counts the pairs with nothing between them. It never says who wins.",
          "Names writes the bunker codes on the field. Off by default, because on a phone forty-five of them cover the break.",
          "The twelve are named your way, and + Yours under the field writes a play of your own. Team lists them all; name them once and every screen uses your word.",
          "A play of your own adds to the list: name it, tap the bunker each of the five plants on, and the app draws the runs.",
@@ -20196,6 +20296,7 @@ const HELP = {
 /* The questions a coach actually asks, in the words he asks them. */
 const HELP_Q = [
   ["Can I watch a play in 3D?", "Yes. On Playbook, pick the call and tap Play it in 3D under Play the break. It runs the break, each man's lanes as you set them with Shot and Lane 2, and the moves you set with Then. Pause it or drag the bar to any moment, drag the field to turn the view, pinch or use + and − to zoom, and tap a bunker, a man or the ground to circle it. Bunker heights are the makers' listed sizes, not measured, so it is a picture of the break and not what a man can see over a bunker. Sightlines is still where a lane is judged."],
+  ["Can I run my call against their break in 3D?", "Yes. In Play it in 3D, choose Their break under the controls. With a team in the right pit it offers the five you logged on this point, where they plant most once three fives are logged, and the call the read expects; any call can be picked as a what-if. They run from the far end in blue on the same clock. Open lines shows which men have nothing between them at that moment, over the flat footprints, as Sightlines judges a lane. It does not say who is shot or who wins, and a named call for them is the app's five for that call, not theirs."],
   ["How do I give a man a second move?", "On Playbook, open Direct the five and tap Then on his row. Pick the bunker he moves to after he plants, and a second one if he moves again. Stays where he plants takes it off. The flat field draws the move dashed, his card says it, and Play it in 3D runs it after the five are set."],
   ["Where do I keep photographers and media crews?", "Open More → Media. Add the contacts you know, then search by name, location or event and filter Photo, Video or Media crew. Gridlock does not book coverage or verify availability. Full backups and optional League sync include these contacts; squad and match shares do not."],
   ["Can I print the schedule or reports?", "Yes. Open Schedule, Reports or the daily bunker table and tap Print / Save PDF. Schedule prints your selected team's games in the selected division, or all games in that division if no team is chosen. Reports and the daily table keep your filters. Choose an available printer or Save as PDF in your browser. A wireless printer must be available to your device; printing does not change your season."],

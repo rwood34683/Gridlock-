@@ -1801,6 +1801,14 @@ More: Whiteboard, Walk, Field builder, Movement, Bunker stats · Lineups, Team, 
     `BUNKER_HEIGHT_M` and its two-source rule. Change a height only with its
     source, in the code and in `docs/SIM-3D.md` together. A kind with no
     listed height is drawn flat and named. `test/sim-3d.cjs`.
+    **Their break** in the 3D view (`simOppChoices`, `simSetOpp`) runs the
+    other team from the far end in blue: the five logged on this point, where
+    they plant most (`GHOST_MIN`), the read's call, or any call as a what-if.
+    Routed by `runsForPlants`, the routing `breakPaths` uses; never write a
+    second router. **Open lines** (`simOpen`) counts pairs with no footprint
+    between them at that moment, flat, as Sightlines does. Their lane is drawn
+    only where logged three times or more. Never a winner, an elimination or
+    odds, and never an invented move or lane for them.
 
 ## Data (localStorage is the working store; `@capacitor/preferences` mirrors it)
 
