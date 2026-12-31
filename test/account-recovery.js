@@ -120,6 +120,29 @@ const { createServer } = require("../scripts/serve.js");
       assert.equal(await page.inputValue("#em"),"second@example.test");
       assert.equal(await page.locator('[onclick="sendReset()"]').isEnabled(),true);
     });
+    await check("invite-only beta explains access before registration and keeps rejected users signed out", async page => {
+      await page.evaluate(()=>{
+        window.GRIDLOCK_CLOUD={inviteOnly:true,supportUrl:"https://example.test/support"};
+        window.gridlockCloud={pushSeason:async()=>{},signUp:async()=>({ok:false,said:"Access is by invitation."})};
+        set({entered:false,mode:null});
+      });
+      assert.match(await page.locator(".promo").innerText(),/invite-only beta/i);
+      await screenshot(page,"invited-welcome");
+      await page.getByRole("button",{name:"Create an invited account"}).click();
+      assert.match(await page.locator("form").innerText(),/invited email/i);
+      await page.fill("#em","visitor@example.test");await page.fill("#pw","test-password");
+      await page.getByRole("button",{name:"Create account",exact:true}).click();
+      assert.match(await page.locator("form [role=status]").innerText(),/by invitation/);
+      assert.equal(await page.evaluate(()=>S.entered || !!localStorage.getItem(STAFF_KEY)),false);
+      assert.equal(await page.getByRole("link",{name:"Support"}).getAttribute("href"),"https://example.test/support");
+      await screenshot(page,"invited-create");
+      await page.getByRole("button",{name:/Already have one/}).click();
+      assert.equal(await page.inputValue("#em"),"visitor@example.test");
+      assert.equal(await page.inputValue("#pw"),"");
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await page.evaluate(()=>{delete window.gridlockCloud;set({mode:null});});
+      assert.doesNotMatch(await page.locator(".promo").innerText(),/invite-only beta/i);
+    });
     await check("confirmation-required signup stays signed out without a local credential", async page => {
       await page.evaluate(() => { window.gridlockCloud = {signUp:async()=>({ok:true,pendingConfirmation:true,user:{id:"new"}})}; });
       await auth(page, "create");

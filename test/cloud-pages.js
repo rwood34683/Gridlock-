@@ -10,6 +10,10 @@ function generated(out){const sandbox={window:{}};vm.runInNewContext(fs.readFile
  const out=path.join(ROOT,'dist/cloud-pages');build({...config,outDir:out});
  const contact=JSON.parse(fs.readFileSync(path.join(ROOT,'site/contact.json'),'utf8'));
  assert.deepEqual(configuredOptions({}),contact.cloud);
+ assert.equal(generated(out).inviteOnly,undefined,"unrelated projects get no invitation claim");
+ const betaOut=path.join(ROOT,"dist/cloud-pages-invite");
+ build({...config,url:contact.cloud.url,outDir:betaOut});
+ assert.equal(generated(betaOut).inviteOnly,true,"Gridlock's cloud project carries the invitation notice");
  assert.equal(generated(out).privacyUrl,`https://${contact.domain}/privacy`);
  assert.equal(generated(out).supportUrl,`https://${contact.domain}/support`);
  const ios=buildIOS(config);assert.equal(generated(ios.outDir).supportUrl,generated(out).supportUrl);

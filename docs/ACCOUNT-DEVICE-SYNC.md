@@ -1,5 +1,15 @@
 # One account across devices
 
+## Joining the beta
+
+Use **Sign in** if you already have an account. For the first sign-up, choose
+**Create an invited account**, use the exact address that was invited and
+confirm it from your inbox. Then sign in. If the invitation is refused,
+check the email spelling or open **Support** on the form. Resetting a
+password does not grant an invitation.
+
+## Switching devices
+
 Use the same Gridlock email on your laptop, tablet and phone.
 
 1. **Save here.** Open **More → Account & backups → League sync**. Turn it on,
@@ -80,6 +90,22 @@ counts as unfinished typing. Codes can stay open and receive a later change from
 another device. Other unsubmitted fields still delay receiving, and failed local
 saves are not marked complete. The automatic-season suite checks a round trip
 through separate phone, tablet and laptop browser stores without leaving Codes.
+
+## If the account stops responding
+
+If a check cannot reach the server, keep your edits on this device. Sync
+checks again automatically. **Sync now** during a background check queues one
+send as soon as that check ends. Wait for confirmation before switching devices.
+If the app asks you to reconnect, save a backup, sign out and sign back in
+online with the same email. Review any choice of seasons before replacing one.
+Keep the original device's browser storage intact.
+
+## Release verification
+
+The cloud builder reads the display setting `inviteOnly` from `site/contact.json`
+only for its matching project. Supabase still controls registration, sign-in
+and season access. A new backend must have its own access rules configured.
+The message alone does not restrict access. Keep tester addresses out of source.
 
 For a physical-device check, confirm the same account email on all three devices.
 Edit a labelled test code, leave its field, and wait for **Saved to your account**

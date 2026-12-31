@@ -150,6 +150,13 @@ async function check(name, fn) { await fn(); console.log("  PASS  " + name); pas
     assert.equal(s.api.session(), null); assert.equal(s.data.has(KEY), false);
     assert.equal(s.requests.filter(r => r.url.includes("/rest/")).length, 0);
   });
+  await check("expired refresh during a season check requests sign-in without a database read", async () => {
+    const s = setup(() => response({msg:"Refresh token revoked"},400),true);
+    const r = await s.api.getSeason();
+    assert.equal(r.signInRequired,true);
+    assert.equal(s.api.session(),null);
+    assert.equal(s.requests.filter(req=>req.url.includes("/rest/")).length,0);
+  });
   await check("malformed stored sessions are treated as signed out", async () => {
     for (const value of ["null", "[]", "true", '"text"', '{"user":null}', '{"access_token":{},"user":{"id":"x"}}']) {
       const s = setup(() => response()); s.data.set(KEY, value);

@@ -274,6 +274,33 @@ const adapter=fs.readFileSync(path.join(__dirname,"../native/gridlock-cloud.js")
       await b.evaluate(()=>{set({messages:["Changed while waiting"]});__finish();});await settled(b);
       assert.deepEqual(await b.evaluate(()=>S.messages),["Changed while waiting"]);assert.equal(await b.evaluate(()=>S.codes[0].word),"Blue");
     });
+    await check("a manual sync during a background read sends the latest edit without waiting for the timer",async()=>{
+      const {b}=await fixture();const count=writes();
+      await delay(b);
+      await b.evaluate(()=>{set({messages:["Manual save"]});syncNow();syncNow();gridlockCloud.deviceSeason=__read;__finish();});
+      await settled(b);
+      assert.equal(writes(),count+1);
+      assert.equal(row.payload.data.messages[0],"Manual save");
+      assert.equal(await b.evaluate(()=>S.syncSaid),"Saved to your account.");
+    });
+    await check("a failed background read replaces stale success and a clean retry clears it",async()=>{
+      const {b}=await fixture();const count=writes();
+      await b.evaluate(()=>{set({tab:"more",more:"nexus",syncSaid:"Saved to your account."});});
+      b.online(false);await receive(b);
+      assert.match(await b.locator("[data-sync-status]").innerText(),/Can't reach/);
+      b.online(true);await receive(b);
+      assert.match(await b.locator("[data-sync-status]").innerText(),/up to date/);
+      assert.equal(writes(),count);
+    });
+    await check("a lost login pauses sync without removing edits or retrying writes",async()=>{
+      const {b}=await fixture(),count=writes();
+      await b.evaluate(()=>{localStorage.removeItem("grindx.cloud.session");set({messages:["Keep my edit"]});return syncNow();});
+      await settled(b);
+      assert.equal(await b.evaluate(()=>S.syncOn),false);
+      assert.match(await b.evaluate(()=>S.syncSaid),/Sign in online with the same email/);
+      assert.deepEqual(await b.evaluate(()=>S.messages),["Keep my edit"]);
+      assert.equal(writes(),count);
+    });
     await check("offline reads retain sync consent and reconnect receives the newer copy",async()=>{
       const {a,b}=await fixture();await change(a);b.online(false);await receive(b);assert.equal(await b.evaluate(()=>S.syncOn),true);
       b.online(true);await b.evaluate(()=>{_seasonInputAt=0;window.dispatchEvent(new Event("online"));});
