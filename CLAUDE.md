@@ -1781,6 +1781,43 @@ More: Whiteboard, Walk, Field builder, Movement, Bunker stats · Lineups, Team, 
     undo/correction, new matches and reloads. Coach's No point checks exercise
     the real control on every Scout view and preserve score/end assertions.
 
+96. **The break in 3D, and secondary moves** (owner, 31 Dec 2026). Playbook ›
+    **Play it in 3D** (`openSim3d`, `#sim3d`) runs the call on a 3D field: the
+    runs, each man's Shot and Lane 2, and his moves after the break. Pause or
+    scrub to any moment; drag turns the view, pinch zooms, a tap looks at a
+    bunker, a man (followed as he runs) or the ground. It reads
+    `displayPaths()`, `posAt()`, `S.direct` and `thenLegs()` and routes, times
+    and aims nothing of its own. Hand-drawn on a canvas, far faces first: no
+    library, asset or request. Its own modal layer outside `#root`; nothing
+    saved; pauses on blur/hide; opens paused with reduced motion.
+    **Then** on a man's row is where he moves after he plants (`then`,
+    `then2` on his `S.direct` row, left-end frame, turned by `mirrorDirect`,
+    set only through `setThen`). The flat field draws it dashed and his card
+    says "moves to". The app never picks a move.
+    Heights are the makers' **listed** sizes (`BUNKER_LISTED_M`), the owner's
+    choice in place of plain blocks, and the screen says they are not
+    measured. They are for the 3D picture only: never judge a lane, a
+    sightline or what a man can see against them. Sightlines keeps
+    `BUNKER_HEIGHT_M` and its two-source rule. Change a height only with its
+    source, in the code and in `docs/SIM-3D.md` together. A kind with no
+    listed height is drawn flat and named. `test/sim-3d.cjs`.
+    **Their break** in the 3D view (`simOppChoices`, `simSetOpp`) runs the
+    other team from the far end in blue: the five logged on this point, where
+    they plant most (`GHOST_MIN`), the read's call, or any call as a what-if.
+    Routed by `runsForPlants`, the routing `breakPaths` uses; never write a
+    second router. **Open lines** (`simOpen`) counts pairs with no footprint
+    between them at that moment, flat, as Sightlines does. Their lane is drawn
+    only where logged three times or more. Never a winner, an elimination or
+    odds, and never an invented move or lane for them.
+    **Paint down the lane**: a set lane is drawn to where it lands on the
+    layout (`simLaneEnd`, flat) with its length in feet. **Paint speed** is
+    the coach's choice (`SIM_FPS`, `_simFps`, page memory, never saved, none
+    shipped): with it a ball flies each lane in real seconds and the lane says
+    distance over speed as "s or more", because real paint slows. No drag or
+    drop model, and never "this shot hits". Paint stops on blur, hide, Lanes
+    off and reduced motion. Under 640 px of height the pickers open over the
+    field from a button beside Close.
+
 ## Data (localStorage is the working store; `@capacitor/preferences` mirrors it)
 
 Field builder (owner, 16 Nov 2026): More › Field builder, after Walk under

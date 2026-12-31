@@ -625,19 +625,29 @@ const FIELD = key => ({ key, name: "Test " + key, bunkers: Array.from({ length: 
     assert.equal(back.warn, false);
     assert.ok(back.copy && back.copy.data.roster.some(r => r.name === "Not Saved Yet"), "the copy matches the edits now");
     // Deleted, and it cannot be written again: the tab says so and closing warns.
-    await b.evaluate(k => localStorage.removeItem(k), key);
-    const stuck = await a.evaluate(() => {
+    // The copy is refused before it is deleted, and A is asked only once it can
+    // see the deletion: another tab's removal reaches this tab's storage a
+    // moment later, and a slow machine asked before it had.
+    await a.evaluate(() => {
       const set = Storage.prototype.setItem;
+      window.__setItem = set;
       Storage.prototype.setItem = function (k, v) {
         if (String(k).includes(".tab.")) { const e = new Error("full"); e.name = "QuotaExceededError"; throw e; }
         return set.call(this, k, v);
       };
-      try {
+    });
+    let stuck;
+    try {
+      await b.evaluate(k => localStorage.removeItem(k), key);
+      await a.waitForFunction(k => localStorage.getItem(k) === null, key, { timeout: 5000 });
+      stuck = await a.evaluate(() => {
         render();
         const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e);
         return { warn: e.defaultPrevented, text: document.getElementById("root").textContent };
-      } finally { Storage.prototype.setItem = set; }
-    });
+      });
+    } finally {
+      await a.evaluate(() => { Storage.prototype.setItem = window.__setItem; delete window.__setItem; });
+    }
     assert.equal(stuck.warn, true, "closing warns");
     assert.doesNotMatch(stuck.text, /safe to close/i);
     assert.match(stuck.text, /not saved/i);
