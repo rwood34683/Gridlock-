@@ -596,8 +596,10 @@ svg.field{width:100%;height:auto;display:block}
 .assign__ctl{flex:1 0 100%;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 /* Measured on the column, not the screen: an iPad mini's rail leaves a 528 px
    column on a 744 px screen, and six controls beside a man's job at that
-   width crushed "SB · snake wire" to a word a line. */
-@container main (min-width:600px){
+   width crushed "SB · snake wire" to a word a line. With Then on the row
+   there are seven controls, and an iPad mini's 744 px did the same again,
+   so they go beside the job only where all seven fit. */
+@container main (min-width:900px){
   .assign__ctl{flex:0 0 auto;justify-content:flex-end}
 }
 .ps{display:flex;gap:4px;flex:none}
@@ -1716,7 +1718,9 @@ let _routeCache = {}, _drawCache = {}, _pathVersion = 0, _autoCache = new Map(),
 // _laneCache too: a bunker moved or turned on a field he built left every
 // lane check on its old answer until a relaunch.
 let _laneCache = {};
-function dropPathCache(){ _routeCache = {}; _drawCache = {}; _pathVersion++; _autoCache = new Map(); _padCache = new Map(); _laneCache = {}; }
+// _thenCache: the routed secondary moves (thenLegs), dropped with the rest.
+let _thenCache = new Map();
+function dropPathCache(){ _routeCache = {}; _drawCache = {}; _pathVersion++; _autoCache = new Map(); _padCache = new Map(); _laneCache = {}; _thenCache = new Map(); }
 function pathsChanged(){ _drawCache = {}; _pathVersion++; }
 // Keyed on the edits themselves, not on everyone remembering to invalidate.
 // It is at most five short arrays, read once per paint.
@@ -6240,8 +6244,51 @@ function mirrorDirect(d){
   if(d.face != null) out.face = ((180 - d.face) % 360 + 360) % 360;
   // The secondary lane turns with the field exactly as the primary does.
   ["shot", "shot2"].forEach(f => { if(d[f]){ const lane = shotLane(d[f]); out[f] = lane !== null ? "@" + (((180 - lane) % 360 + 360) % 360) : mirrorBunkerId(d[f]); } });
+  // Where he moves next is a bunker, and becomes its twin like a fixed target.
+  ["then", "then2"].forEach(f => { if(d[f]) out[f] = mirrorBunkerId(d[f]); });
   return out;
 }
+/* Secondary moves: where a man goes after he plants.
+ *
+ * A play kept where each man plants, how he faces, his lanes and when he
+ * leaves, and nothing about what he does next. `then` and `then2` on his
+ * S.direct row are the bunkers he moves to after the break, kept in the
+ * left-end frame like a fixed shot and turned with the field by mirrorDirect.
+ * thenLegs() routes each move round the bunkers in the way with the router
+ * the break uses; a move onto the bunker he is already on is no move. The
+ * coach sets them; the app never picks one. */
+function thenLegs(p, d){
+  const L = curLayout(), bl = L.bunkers, ids = [d && d.then, d && d.then2].filter(Boolean);
+  if(!ids.length || !p || !p.to) return [];
+  const k = [S.layoutKey, _pathVersion, p.to.join(","), p.mirrored ? 1 : 0, p.bunker, ids.join(">")].join("|");
+  if(_thenCache.has(k)) return _thenCache.get(k);
+  if(_thenCache.size > 200) _thenCache = new Map();
+  const obstacles = routeObstacles(bl, undefined, L), legs = [];
+  let from = p.to, at = p.mirrored ? mirrorBunkerId(p.bunker) : p.bunker;
+  ids.forEach(id => {
+    const b = bl.find(x => x.id === id);
+    if(!b || b.id === at) return;
+    const to = [b.x, b.y], via = routeClear(from, to, b.id, obstacles);
+    legs.push({bunker: b.id, pts: [from, ...via, to]});
+    from = to; at = b.id;
+  });
+  _thenCache.set(k, legs);
+  return legs;
+}
+window.setThen = (id, field, value) => {
+  if(field !== "then" && field !== "then2") return;
+  const all = {...(S.direct || {})}, k = directKey(id), cur = {...(all[k] || {})};
+  const p = currentPaths().find(x => String(x.id) === String(id));
+  value = value || "";
+  if(value && !curLayout().bunkers.some(b => b.id === value)) return flash("Pick a bunker on this field.");
+  if(field === "then" && value && p && value === p.bunker) return flash("He is already on that bunker. Pick the bunker he moves to next.");
+  if(field === "then2" && value && !cur.then) return flash("Set his first move before the one after it.");
+  if(field === "then2" && value && value === cur.then) return flash("That is where his first move ends. Pick a different bunker for the move after it.");
+  if(field === "then" && value && value === cur.then2) delete cur.then2;
+  if(value) cur[field] = value; else { delete cur[field]; if(field === "then") delete cur.then2; }
+  all[k] = cur; S.direct = all;
+  save(S); render();
+};
 // The break as drawn: the routed paths, turned round when your five break from
 // the right end. Plants, edits, faces and shots all stay in the frame they were
 // set in; only the picture turns.
@@ -10844,6 +10891,13 @@ function fieldSVG(opts={}, runnersOnly){
     if(!isFinite(travel) || (a0[0]===a1[0] && a0[1]===a1[1]))
       travel = Math.atan2(p.to[1]-p.from[1], p.to[0]-p.from[0]);
     const d = offset===0 ? (p.mirrored ? mirrorDirect(directOf(p.id)) : directOf(p.id)) : {};
+    // Where he moves after he plants: the same colour, dashed, over the same
+    // black casing, so the break still leads the eye.
+    if(offset===0) thenLegs(p, d).forEach((leg, li) => {
+      const dd = smoothD(leg.pts, sx, sy);
+      out += `<path class="then-run" data-then="${p.id}" fill="none" d="${dd}" stroke="#000000" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/>`
+           + `<path fill="none" d="${dd}" stroke="${colour}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${li ? "2 5" : "6 4"}"/>`;
+    });
 
     // The primary lane is drawn always — with nothing set it is the lane he is
     // running. The secondary is drawn only when one is set, narrower and with
@@ -14241,6 +14295,7 @@ function playbook(){
   </div>
 
   ${picked ? `<button class="btn btn--lg btn--block" onclick="playPath()">${S.playing?"❚❚  Pause the break":"▶  Play the break"}</button>
+  <button class="btn btn--block" id="sim3d-open" onclick="openSim3d()">Play it in 3D</button>
   ${/* Which end the five break from. Below Play the break, not above it: a row
         over Play pushed it off the first screen on first run. */""}
   ${endsChip()}
@@ -14310,6 +14365,7 @@ function playbook(){
             <button class="tgl ${d.face!=null?"on":""}" onclick="openPad('face','${pth.id}')"><i></i>${d.face!=null?seenGlyph(d.face):"Face"}</button>
             <button class="tgl ${d.shot?"on":""}" onclick="openPad('shot','${pth.id}')" aria-label="Shot — primary lane${shotLane(d.shot)!==null?": "+seenSay(shotLane(d.shot)):shotB?": "+esc(callOf(shotB)):""}"><i></i>${shotLane(d.shot)!==null?seenGlyph(shotLane(d.shot)):shotB?esc(callOf(shotB)):"Shot"}</button>
             <button class="tgl ${d.shot2?"on":""}" onclick="openPad('shot2','${pth.id}')" aria-label="Lane 2 — secondary lane${shotLane(d.shot2)!==null?": "+seenSay(shotLane(d.shot2)):shot2B?": "+esc(callOf(shot2B)):""}"><i></i>${shotLane(d.shot2)!==null?"2 "+seenGlyph(shotLane(d.shot2)):shot2B?"2 · "+esc(callOf(shot2B)):"Lane 2"}</button>
+            <button class="tgl ${d.then?"on":""}" onclick="openPad('then','${pth.id}')" aria-label="Then — where he moves after he plants${d.then?": "+esc(bunkerLabel(shownBunker(d.then)))+(d.then2?", then "+esc(bunkerLabel(shownBunker(d.then2))):""):""}"><i></i>${d.then?"\u2192 "+esc(bunkerLabel(shownBunker(d.then)))+(d.then2?" \u2192 "+esc(bunkerLabel(shownBunker(d.then2))):""):"Then"}</button>
             <button class="tgl ${myJob?"on":""}" onclick="openPad('job','${pth.id}')"><i></i>Job</button>
             <button class="tgl ${go?"on":""}" onclick="openPad('go','${pth.id}')" aria-label="When he goes: ${go==="buzzer"?"on the buzzer":go==="delay"?"delay":"the app times it"}"><i></i>${go==="buzzer"?"Buzzer":go==="delay"?"Delay":"Go"}</button>
             ${pth.edited?`<button class="btn btn--danger" onclick="resetPath('${pth.id}')">Reset path</button>`:""}
@@ -14323,6 +14379,15 @@ function playbook(){
               <button class="${go==="buzzer"?"on":""}" onclick="setDirect('${pth.id}','go','buzzer')">On the buzzer</button>
               <button class="${go==="delay"?"on":""}" onclick="setDirect('${pth.id}','go','delay')">Delay</button></div>
             <p class="note">Auto lets the longest run go first and holds the short ones so the five land together. On the buzzer and Delay are yours, and Play the break draws them.</p>
+          </div>`:""}
+          ${S.pad==="then:"+pth.id?`<div style="flex-basis:100%">
+            ${[["then","Then he moves to","Stays where he plants",true],["then2","After that","No second move",!!d.then]].map(([f,title,none,show])=>!show?"":`
+            <label class="note" for="then-${f}-${pth.id}" style="display:block;margin:6px 0 4px"><b>${title}</b></label>
+            <select id="then-${f}-${pth.id}" onchange="setThen('${pth.id}','${f}',ownShot(this.value))">
+              <option value="">${none}</option>
+              ${bl.map(b=>`<option value="${esc(b.id)}" ${d[f]&&shownBunker(d[f])===b.id?"selected":""}>${esc(pickName(b))}</option>`).join("")}
+            </select>`).join("")}
+            <p class="note">Where this man goes after the break. The field draws it dashed, his card says it, and Play it in 3D runs it after the five are set.</p>
           </div>`:""}
           ${openJob?`<div style="flex-basis:100%">
             <input id="jbc-${pth.id}" value="${esc(myJob)}" maxlength="28"
@@ -14421,14 +14486,16 @@ function cardLines(){
             role: d.role === "S" ? "Secondary" : "Primary", go: goWord(p),
             face: d.face != null ? LANE_NAME[d.face] : "with the run",
             shot: lane !== null ? LANE_NAME[lane] : shotB ? cardName(shotB, mine) : "the lane he is running",
-            shot2: lane2 !== null ? LANE_NAME[lane2] : shot2B ? cardName(shot2B, mine) : ""};
+            shot2: lane2 !== null ? LANE_NAME[lane2] : shot2B ? cardName(shot2B, mine) : "",
+            // Where he moves after he plants, on the end he breaks from now.
+            moves: [d.then, d.then2].filter(Boolean).map(id => curLayout().bunkers.find(b => b.id === shownBunker(id))).filter(Boolean).map(b => cardName(b, mine)).join(", then ")};
   });
 }
 window.shareCards = () => {
   if(!callSet()) return flash("Pick the call first — a card is one man's job on it.");
   const t = `Gridlock · ${breakName()} · ${curLayout().name}\n\n`
     + cardLines().map(c => `${c.n}. ${c.who ? manTag(c.who) : "(no name)"}\n`
-        + `   ${c.bunker}${c.ownJob ? " · " + c.ownJob : ""} · ${c.wire}\n   ${c.role} · ${c.go} · faces ${c.face} · lanes ${c.shot}${c.shot2 ? `, then ${c.shot2}` : ""}`
+        + `   ${c.bunker}${c.ownJob ? " · " + c.ownJob : ""} · ${c.wire}\n   ${c.role} · ${c.go} · faces ${c.face} · lanes ${c.shot}${c.shot2 ? `, then ${c.shot2}` : ""}${c.moves ? ` · moves to ${c.moves}` : ""}`
         + (c.clear ? `\n   ${c.clear.length ? "clear on " + c.clear.join(", ") : "no clear lane on their five"}${c.onHim ? " · lane on " + c.onHim : ""}` : "")).join("\n\n");
   handOff("Gridlock cards", t);
 };
@@ -14564,6 +14631,7 @@ function cardsView(){
           <span class="tag">faces ${esc(c.face)}</span>
           <span class="tag">lanes ${esc(c.shot)}</span>
           ${c.shot2 ? `<span class="tag">then ${esc(c.shot2)}</span>` : ""}
+          ${c.moves ? `<span class="tag">moves to ${esc(c.moves)}</span>` : ""}
           ${c.clear ? `<span class="tag" style="${c.clear.length ? "color:var(--ink)" : "color:var(--dim)"}">${c.clear.length ? `clear on ${esc(c.clear.join(", "))}` : "no clear lane on their five"}</span>` : ""}
           ${c.onHim ? `<span class="tag" style="color:var(--warn);border-color:var(--warn)">lane on ${esc(c.onHim)}</span>` : ""}
         </span>
@@ -14638,6 +14706,403 @@ window.playPath = () => {
   };
   raf=requestAnimationFrame(tick);
 };
+/* ============================================================
+   The break in 3D
+   ============================================================
+ * The owner asked to run a play as a 3D simulation: the breakout, where each
+ * man is shooting as the coach set it, his secondary moves, and at any pause
+ * the view turned round a bunker, a player or any spot on the field.
+ *
+ * It is the same break the flat field plays: displayPaths(), posAt(), the
+ * Face / Shot / Lane 2 on each man's row and thenLegs() for what he does
+ * next. Nothing here routes, times or aims anything of its own.
+ *
+ * Heights are the makers' LISTED sizes (owner, 31 Dec 2026), not
+ * measurements, and the screen says so. Each bunker is its measured footprint
+ * raised to the listed height of its kind; a dorito comes to a point. That is
+ * a picture of the field, never a claim about what a man can see over a
+ * bunker: Sightlines keeps its own two-source rule (BUNKER_HEIGHT_M).
+ * docs/SIM-3D.md has every figure and where it was read.
+ *
+ * Drawn by hand on a canvas, far faces first: no library, no download, no
+ * request. It stands on its own layer outside #root, like the Quick log, so a
+ * redraw underneath never touches it; it keeps nothing in the season; it
+ * pauses when the app is hidden and its loop stops on Close. */
+const SIM_FT = 3.28084;
+const BUNKER_LISTED_M = {SB:0.76, Ck:1.0, MD:2.0, SD:1.52, T:1.5, MT:2.0, Br:1.5, GB:1.52, C:1.6, Tr:1.5, MW:1.52, Wg:1.4, GW:1.0, GP:2.44};
+const SIM_MAN_M = 1.75;                       // the drawn figure; his lane leaves at EYE_STANDING_M
+const SIM_BREAK_MS = 3600, SIM_MOVE_MS = 2600;
+let sim = null;
+const simHeightFt = b => (BUNKER_LISTED_M[b.n] || 0) * SIM_FT;
+
+// A bunker's footprint as a ring of field points, the shape bunkerShape draws.
+function simFoot(b){
+  const k = (b.w && b.h) ? {h: b.w / 2, v: b.h / 2} : (() => { const q = BUNKER[b.t] || BUNKER.can; return {h: q.h / 2, v: q.v / 2}; })();
+  const x = b.x, y = b.y, h = k.h, v = k.v, L = curLayout();
+  const turn = pts => { if(!b.a) return pts; const a = b.a * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return pts.map(q => [x + (q[0] - x) * c - (q[1] - y) * s, y + (q[0] - x) * s + (q[1] - y) * c]); };
+  const rect = [[x - h, y - v], [x + h, y - v], [x + h, y + v], [x - h, y + v]];
+  switch(b.t){
+    case "beam": return {ring: turn(rect)};
+    case "dorito": return {ring: [[x, y - v], [x + h, y + v], [x - h, y + v]], point: true};
+    case "triin": { const d = b.x < fiftyX(L) ? 1 : -1; return {ring: [[x + h * d, y], [x - h * d, y + v * d], [x - h * d, y - v * d]], point: true}; }
+    case "wing": { const d = b.x < fiftyX(L) ? -1 : 1; return {ring: [[x + h * d, y], [x - h * d, y + v * d], [x - h * d, y - v * d]]}; }
+    case "tridown": return {ring: [[x, y + v], [x - h, y - v], [x + h, y - v]], point: b.n !== "Ck"};
+    case "plus": { const A = Math.max(0.6, (b.k || 4) / 2);
+      return {ring: turn([[x - A, y - v], [x + A, y - v], [x + A, y - A], [x + h, y - A], [x + h, y + A], [x + A, y + A], [x + A, y + v], [x - A, y + v], [x - A, y + A], [x - h, y + A], [x - h, y - A], [x - A, y - A]])}; }
+    case "ball": case "cake": { const ring = []; for(let i = 0; i < 14; i++){ const a = i / 14 * Math.PI * 2; ring.push([x + Math.cos(a) * h, y + Math.sin(a) * v]); } return {ring}; }
+    case "temple": return {ring: rect, taper: 0.6};
+    default: return {ring: rect};
+  }
+}
+// The faces of one bunker, in field feet: [[x, y, z]…] with how lit each is.
+function simMesh(b){
+  const f = simFoot(b), H = simHeightFt(b), ring = f.ring, n = ring.length, faces = [];
+  const lit = (a, c) => { const nx = c[1] - a[1], ny = -(c[0] - a[0]), l = Math.hypot(nx, ny) || 1; return 0.5 + 0.3 * Math.max(0, (nx * -0.45 + ny * -0.9) / l); };
+  if(!H) return {flat: true, faces: [{pts: ring.map(q => [q[0], q[1], 0.05]), lit: 0.4}]};
+  if(f.point){
+    const cx = ring.reduce((s, q) => s + q[0], 0) / n, cy = ring.reduce((s, q) => s + q[1], 0) / n;
+    for(let i = 0; i < n; i++){ const a = ring[i], c = ring[(i + 1) % n]; faces.push({pts: [[a[0], a[1], 0], [c[0], c[1], 0], [cx, cy, H]], lit: lit(a, c) + 0.1}); }
+    return {faces};
+  }
+  const t = f.taper || 1, top = ring.map(q => [b.x + (q[0] - b.x) * t, b.y + (q[1] - b.y) * t, H]);
+  for(let i = 0; i < n; i++){ const a = ring[i], c = ring[(i + 1) % n], j = (i + 1) % n; faces.push({pts: [[a[0], a[1], 0], [c[0], c[1], 0], top[j], top[i]], lit: lit(a, c)}); }
+  faces.push({pts: top, lit: 1});
+  return {faces};
+}
+const SIM_PAINT = {r: [178, 58, 51], b: [72, 70, 190], n: [150, 154, 157]};
+const simShade = (c, l) => `rgb(${c.map(v => Math.round(v * Math.min(1, l))).join(",")})`;
+
+// Everything the simulation plays, read once when it opens.
+function simScene(){
+  const L = curLayout(), five = fiveFor(sheetPoint());
+  const men = displayPaths().map((p, i) => {
+    const d = p.mirrored ? mirrorDirect(directOf(p.id)) : directOf(p.id);
+    return {id: p.id, p, d, who: five[i] || null, legs: thenLegs(p, d)};
+  });
+  return {L, W: fieldW(L), H: fieldH(L), end: ourEnd(), name: breakName(), field: L.name,
+    bunkers: L.bunkers.map(b => ({b, mesh: simMesh(b), paint: SIM_PAINT[b.c === "r" ? "r" : b.c === "b" ? "b" : "n"], top: simHeightFt(b)})),
+    men, phases: Math.max(0, ...men.map(m => m.legs.length)),
+    unlisted: [...new Set(L.bunkers.filter(b => !BUNKER_LISTED_M[b.n]).map(b => b.n))]};
+}
+const simTotal = sc => 1 + sc.phases;
+// Where a man is at time T: the break runs 0–1, each secondary move one more.
+function simManAt(m, T){
+  const along = (pts, u) => { const seg = (pts.length - 1) * u, i = Math.min(pts.length - 2, Math.floor(seg)), f = seg - i; return [lerp(pts[i][0], pts[i + 1][0], f), lerp(pts[i][1], pts[i + 1][1], f)]; };
+  const look = (a, c, fb) => (a[0] === c[0] && a[1] === c[1]) ? fb : Math.atan2(c[1] - a[1], c[0] - a[0]);
+  const run = Math.atan2(m.p.to[1] - m.p.from[1], m.p.to[0] - m.p.from[0]);
+  if(T <= 1){
+    const xy = posAt(m.p, T), a0 = posAt(m.p, Math.max(0, T - 0.02)), a1 = posAt(m.p, Math.min(1, T + 0.02));
+    return {xy, heading: look(a0, a1, run), moving: !(a0[0] === a1[0] && a0[1] === a1[1]), leg: -1};
+  }
+  if(!m.legs.length) return {xy: m.p.to, heading: run, moving: false, leg: -1};
+  const k = Math.floor(T - 1), f = T - 1 - k;
+  if(k >= m.legs.length){ const pts = m.legs[m.legs.length - 1].pts; return {xy: pts[pts.length - 1], heading: look(pts[pts.length - 2], pts[pts.length - 1], run), moving: false, leg: m.legs.length - 1}; }
+  const pts = m.legs[k].pts, u = ease(f), xy = along(pts, u), b4 = along(pts, Math.max(0, u - 0.02)), af = along(pts, Math.min(1, u + 0.02));
+  return {xy, heading: look(b4, af, run), moving: f > 0 && f < 1, leg: k};
+}
+
+// The camera: it circles `at` from `dist` feet away. Field y runs down the
+// flat map, so the world's second axis is −y, or the snake would change sides.
+function simCamera(v, w, h){
+  const cp = Math.cos(v.pitch), sp = Math.sin(v.pitch);
+  const at = [v.at[0], -v.at[1], v.at[2]];
+  const cam = [at[0] + v.dist * cp * Math.cos(v.yaw), at[1] + v.dist * cp * Math.sin(v.yaw), at[2] + v.dist * sp];
+  const sub = (a, c) => [a[0] - c[0], a[1] - c[1], a[2] - c[2]], dot = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+  const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const cross = (a, c) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
+  const f = norm(sub(at, cam)), r = norm(cross(f, [0, 0, 1])), u = cross(r, f);
+  const F = Math.min(w, h * 1.5) * 0.95, cx = w / 2, cy = h / 2, NEAR = 1;
+  const toCam = q => { const d = sub([q[0], -q[1], q[2]], cam); return [dot(d, r), dot(d, u), dot(d, f)]; };
+  const flat = c => [cx + F * c[0] / c[2], cy - F * c[1] / c[2]];
+  return {cam, F, cx, cy,
+    point(q){ const c = toCam(q); return c[2] < NEAR ? null : {x: cx + F * c[0] / c[2], y: cy - F * c[1] / c[2], z: c[2]}; },
+    // A face, cut at the near plane so ground under the camera still draws.
+    poly(pts){
+      const cs = pts.map(toCam), out = [];
+      for(let i = 0; i < cs.length; i++){
+        const a = cs[i], c = cs[(i + 1) % cs.length], ain = a[2] >= NEAR, cin = c[2] >= NEAR;
+        if(ain) out.push(a);
+        if(ain !== cin){ const t = (NEAR - a[2]) / (c[2] - a[2]); out.push([a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, NEAR]); }
+      }
+      if(out.length < 3) return null;
+      return {xy: out.map(flat), z: out.reduce((s, c) => s + c[2], 0) / out.length};
+    },
+    // Where a tap on the screen meets the ground, in field feet.
+    ground(sx, sy){
+      const d = [0, 1, 2].map(i => f[i] + r[i] * (sx - cx) / F + u[i] * (cy - sy) / F);
+      if(d[2] >= -1e-6) return null;
+      const t = -cam[2] / d[2];
+      return [cam[0] + d[0] * t, -(cam[1] + d[1] * t)];
+    }};
+}
+function simFit(sc){ return {at: [sc.W / 2, sc.H / 2, 0], yaw: -Math.PI / 2, pitch: 0.72, dist: Math.max(sc.W, sc.H) * 1.05, follow: null, label: "Whole field"}; }
+
+function simDraw(){
+  if(!sim) return;
+  const cv = sim.cv, g = cv.getContext("2d"), dpr = sim.dpr, w = cv.width / dpr, h = cv.height / dpr, sc = sim.sc, v = sim.view;
+  // A man he is looking at is followed, so the view stays on him as he runs.
+  const now = sc.men.map(m => ({m, s: simManAt(m, sim.T)}));
+  if(v.follow){ const hit = now.find(o => o.m.id === v.follow); if(hit) v.at = [hit.s.xy[0], hit.s.xy[1], SIM_MAN_M * SIM_FT * 0.55]; }
+  const cam = simCamera(v, w, h);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#0b0c0d"; g.fillRect(0, 0, w, h);
+  const fill = (pts, style) => { const q = cam.poly(pts); if(!q) return; g.beginPath(); q.xy.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fillStyle = style; g.fill(); };
+  const line = (a, c, style, width, dash) => { const q = cam.poly([a, c, c]); if(!q) return; g.beginPath(); g.moveTo(q.xy[0][0], q.xy[0][1]); g.lineTo(q.xy[1][0], q.xy[1][1]); g.strokeStyle = style; g.lineWidth = width; g.setLineDash(dash || []); g.lineCap = "round"; g.stroke(); g.setLineDash([]); };
+  // The ground: the coach field's ten dark stripes, its frame and the fifty.
+  for(let i = 0; i < 10; i++){ const x0 = sc.W * i / 10, x1 = sc.W * (i + 1) / 10; fill([[x0, 0, 0], [x1, 0, 0], [x1, sc.H, 0], [x0, sc.H, 0]], i % 2 ? "#15181a" : "#111315"); }
+  [[[0, 0], [sc.W, 0]], [[sc.W, 0], [sc.W, sc.H]], [[sc.W, sc.H], [0, sc.H]], [[0, sc.H], [0, 0]]].forEach(e => line([...e[0], 0], [...e[1], 0], "#3a3f43", 1.2));
+  line([sc.W / 2, 0, 0], [sc.W / 2, sc.H, 0], "#4a4f53", 1, [5, 6]);
+  const ex = sc.end === "right" ? sc.W : 0;
+  line([ex, 0, 0], [ex, sc.H, 0], "#e5252a", 3);
+  // The runs on the ground: the break solid, what he does next dashed.
+  const track = (pts, style, width, dash) => { for(let i = 0; i < pts.length - 1; i++) line([pts[i][0], pts[i][1], 0.05], [pts[i + 1][0], pts[i + 1][1], 0.05], style, width, dash); };
+  sc.men.forEach(m => {
+    const pts = [m.p.from, ...(m.p.via || []), m.p.to];
+    track(pts, "rgba(0,0,0,.7)", 4.2); track(pts, "#e5342f", 2);
+    m.legs.forEach(l => { track(l.pts, "rgba(0,0,0,.7)", 3.6); track(l.pts, "#e5342f", 1.6, [6, 5]); });
+  });
+  // Bunkers and men, far ones first.
+  const things = sc.bunkers.map(o => ({kind: "b", o, z: (cam.point([o.b.x, o.b.y, o.top / 2]) || {z: -1}).z}))
+    .concat(now.map(o => ({kind: "m", o, z: (cam.point([o.s.xy[0], o.s.xy[1], 3]) || {z: -1}).z})))
+    .filter(t => t.z > 0).sort((a, c) => c.z - a.z);
+  sim.hits = [];
+  things.forEach(t => {
+    if(t.kind === "b"){
+      const {b, mesh, paint} = t.o;
+      mesh.faces.map(f => ({f, q: cam.poly(f.pts)})).filter(x => x.q).sort((a, c) => c.q.z - a.q.z).forEach(({f, q}) => {
+        g.beginPath(); q.xy.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
+        g.fillStyle = mesh.flat ? "rgba(150,154,157,.25)" : simShade(paint, f.lit); g.fill();
+        g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 0.8; if(mesh.flat) g.setLineDash([3, 3]); g.stroke(); g.setLineDash([]);
+      });
+      const c = cam.point([b.x, b.y, t.o.top]);
+      if(c){
+        sim.hits.push({kind: "b", id: b.id, x: c.x, y: c.y, z: c.z, at: [b.x, b.y, t.o.top / 2], label: bunkerLabel(b.id)});
+        if(sim.view.pick === "b:" + b.id){ g.beginPath(); g.arc(c.x, c.y, 13, 0, Math.PI * 2); g.strokeStyle = "#000"; g.lineWidth = 4; g.stroke(); g.strokeStyle = "#fff"; g.lineWidth = 1.8; g.stroke(); }
+      }
+    } else {
+      const {m, s} = t.o, top = SIM_MAN_M * SIM_FT;
+      const foot = cam.point([s.xy[0], s.xy[1], 0]), head = cam.point([s.xy[0], s.xy[1], top]);
+      if(!foot || !head) return;
+      const tall = Math.max(8, foot.y - head.y), wide = Math.max(5, tall * 0.36);
+      g.beginPath(); g.ellipse(foot.x, foot.y, wide * 0.7, wide * 0.28, 0, 0, Math.PI * 2); g.fillStyle = "rgba(0,0,0,.5)"; g.fill();
+      const rr = wide / 2;
+      g.beginPath(); g.moveTo(foot.x - rr, foot.y); g.lineTo(foot.x - rr, head.y + tall * 0.3); g.arc(foot.x, head.y + tall * 0.3, rr, Math.PI, 0); g.lineTo(foot.x + rr, foot.y); g.closePath();
+      g.fillStyle = "#ad1515"; g.fill(); g.strokeStyle = "#efedeb"; g.lineWidth = 1.2; g.stroke();
+      g.beginPath(); g.arc(foot.x, head.y + tall * 0.12, rr * 0.8, 0, Math.PI * 2); g.fillStyle = "#e5252a"; g.fill(); g.stroke();
+      g.fillStyle = "#fff"; g.font = `700 ${Math.max(10, Math.min(18, tall * 0.34))}px system-ui,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(String(m.id), foot.x, head.y + tall * 0.6);
+      sim.hits.push({kind: "m", id: m.id, x: foot.x, y: head.y + tall * 0.5, z: foot.z, at: [s.xy[0], s.xy[1], top * 0.55], label: `Man ${m.id}${m.who ? " · " + manTag(m.who) : ""}`});
+      if(sim.view.pick === "m:" + m.id){ g.beginPath(); g.arc(foot.x, head.y + tall * 0.5, Math.max(14, tall * 0.7), 0, Math.PI * 2); g.strokeStyle = "#fff"; g.lineWidth = 1.6; g.setLineDash([4, 4]); g.stroke(); g.setLineDash([]); }
+    }
+  });
+  // Lanes, last and in white over black, so they read against both paints.
+  if(sim.lanes) now.forEach(({m, s}) => {
+    const gun = EYE_STANDING_M * SIM_FT, from = [s.xy[0], s.xy[1], gun];
+    const lane = (val, second) => {
+      let to, ring = null;
+      const deg = shotLane(val);
+      if(deg !== null){ const a = deg * Math.PI / 180; to = [s.xy[0] + Math.cos(a) * 34, s.xy[1] + Math.sin(a) * 34, gun]; }
+      else if(val){ const o = sc.bunkers.find(x => x.b.id === val); if(!o) return; to = [o.b.x, o.b.y, Math.min(gun, o.top || gun)]; ring = o; }
+      else { const a = (m.d.face != null ? m.d.face * Math.PI / 180 : s.heading); to = [s.xy[0] + Math.cos(a) * 26, s.xy[1] + Math.sin(a) * 26, gun]; }
+      line(from, to, "rgba(0,0,0,.6)", second ? 3.4 : 4.4);
+      line(from, to, "#fff", second ? 1.4 : 2.2, second ? [5, 4] : val ? [] : [2, 5]);
+      if(ring){ const c = cam.point([ring.b.x, ring.b.y, ring.top]); if(c){ g.beginPath(); g.arc(c.x, c.y, 9, 0, Math.PI * 2); g.strokeStyle = "#000"; g.lineWidth = 3.4; g.stroke(); g.strokeStyle = "#fff"; g.lineWidth = 1.4; g.setLineDash(second ? [3, 3] : []); g.stroke(); g.setLineDash([]); } }
+    };
+    lane(m.d.shot, false);
+    if(m.d.shot2) lane(m.d.shot2, true);
+  });
+  simSay();
+}
+// The words beside the picture: where the break has got to and what the view
+// is on. Written to the DOM, never drawn, so a screen reader has them too.
+function simSay(){
+  if(!sim) return;
+  const sc = sim.sc, T = sim.T, total = simTotal(sc);
+  const phase = T < 1 ? "The break" : T >= total ? (sc.phases ? "All moves made" : "The five are set") : `Move ${Math.min(sc.phases, Math.floor(T - 1) + 1)} of ${sc.phases}`;
+  const el = sim.el;
+  el.querySelector("#sim-phase").textContent = phase;
+  el.querySelector("#sim-look").textContent = "Looking at: " + sim.view.label;
+  const go = el.querySelector("#sim-go");
+  go.textContent = sim.playing ? "Pause" : T >= total ? "Play again" : "Play";
+  go.setAttribute("aria-pressed", String(!!sim.playing));
+  const sl = el.querySelector("#sim-scrub");
+  if(document.activeElement !== sl || sim.playing) sl.value = String(Math.round(T / total * 1000));
+  sl.setAttribute("aria-valuetext", phase);
+  el.querySelector("#sim-lanes").setAttribute("aria-pressed", String(!!sim.lanes));
+}
+function simTick(now){
+  if(!sim || !sim.playing) return;
+  const sc = sim.sc, total = simTotal(sc), dt = Math.min(100, now - (sim.last || now));
+  sim.last = now;
+  sim.T = Math.min(total, sim.T + dt / (sim.T < 1 ? SIM_BREAK_MS : SIM_MOVE_MS) * sim.speed);
+  if(sim.T >= total) sim.playing = false;
+  simDraw();
+  if(sim.playing) sim.raf = requestAnimationFrame(simTick);
+}
+function simPlay(on){
+  if(!sim) return;
+  cancelAnimationFrame(sim.raf);
+  sim.playing = on;
+  if(on){ if(sim.T >= simTotal(sim.sc)) sim.T = 0; sim.last = 0; sim.raf = requestAnimationFrame(simTick); }
+  simDraw();
+}
+function simSize(){
+  if(!sim) return;
+  const box = sim.cv.parentNode.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  sim.dpr = dpr; sim.cv.width = Math.max(2, Math.round(box.width * dpr)); sim.cv.height = Math.max(2, Math.round(box.height * dpr));
+  simDraw();
+}
+// One door for every way the view moves: a drag, a button, a key.
+function simView(what, n){
+  if(!sim) return;
+  const v = sim.view, sc = sim.sc;
+  if(what === "yaw") v.yaw += n;
+  if(what === "pitch") v.pitch = Math.max(0.12, Math.min(1.5, v.pitch + n));
+  if(what === "zoom") v.dist = Math.max(8, Math.min(Math.max(sc.W, sc.H) * 2.2, v.dist * n));
+  if(what === "fit") sim.view = {...simFit(sc), pick: null};
+  if(what === "top") { v.pitch = 1.5; }
+  simDraw();
+}
+// A tap looks at what is under it: a man, a bunker, or the ground.
+function simTap(x, y){
+  if(!sim) return;
+  const near = (sim.hits || []).map(h => ({h, d: Math.hypot(h.x - x, h.y - y) - (h.kind === "m" ? 8 : 0)})).filter(o => o.d < 34).sort((a, c) => a.d - c.d)[0];
+  const v = sim.view;
+  if(near){
+    const h = near.h;
+    v.at = h.at.slice(); v.label = h.label; v.pick = h.kind + ":" + h.id; v.follow = h.kind === "m" ? h.id : null;
+    v.dist = Math.min(v.dist, h.kind === "m" ? 38 : 46);
+  } else {
+    const box = sim.cv.getBoundingClientRect(), gpt = simCamera(v, box.width, box.height).ground(x, y);
+    if(!gpt) return;
+    v.at = [Math.max(0, Math.min(sim.sc.W, gpt[0])), Math.max(0, Math.min(sim.sc.H, gpt[1])), 0];
+    v.label = "A spot on the field"; v.pick = null; v.follow = null;
+  }
+  simDraw();
+}
+function simKey(e){
+  if(!sim) return;
+  const k = e.key, t = e.target, typing = t && t.tagName === "INPUT";
+  if(k === "Escape"){ e.preventDefault(); e.stopPropagation(); return closeSim3d(); }
+  if(typing && (k === "ArrowLeft" || k === "ArrowRight")) return;      // the scrub bar's own keys
+  const onButton = t && t.tagName === "BUTTON";
+  if(k === " " && !onButton){ e.preventDefault(); return simPlay(!sim.playing); }
+  const map = {ArrowLeft: ["yaw", -0.12], ArrowRight: ["yaw", 0.12], ArrowUp: ["pitch", 0.08], ArrowDown: ["pitch", -0.08], "+": ["zoom", 0.87], "=": ["zoom", 0.87], "-": ["zoom", 1.15]};
+  if(map[k]){ e.preventDefault(); simView(map[k][0], map[k][1]); }
+}
+const simHide = () => { if(sim && sim.playing) simPlay(false); };
+window.openSim3d = () => {
+  if(sim) return;
+  if(!callSet()) return flash("Pick the call first — the 3D view plays the call you are on.");
+  stopPlaying();
+  const sc = simScene();
+  if(!sc.men.length) return flash("This call has no five on this field yet, so there is nothing to play.");
+  const el = document.createElement("div");
+  el.id = "sim3d"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "The break in 3D");
+  el.innerHTML = `<style>
+    #sim3d{position:fixed;inset:0;z-index:9998;background:#0b0c0d;color:#efedeb;display:flex;flex-direction:column;gap:8px;
+      padding:calc(env(safe-area-inset-top,0px) + 8px) calc(env(safe-area-inset-right,0px) + 10px) calc(env(safe-area-inset-bottom,0px) + 8px) calc(env(safe-area-inset-left,0px) + 10px);font:inherit}
+    #sim3d .sim-top{display:flex;align-items:center;gap:8px;min-width:0}
+    #sim3d .sim-top b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+    #sim3d .sim-stage{position:relative;flex:1;min-height:120px;border:1px solid #2a2d30;border-radius:10px;overflow:hidden}
+    #sim3d canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+    #sim3d canvas:focus-visible,#sim3d button:focus-visible,#sim3d input:focus-visible{outline:2px solid #efedeb;outline-offset:2px}
+    #sim3d .sim-say{position:absolute;left:8px;top:8px;right:8px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none;font-size:13px}
+    #sim3d .sim-say span{background:rgba(0,0,0,.6);border-radius:6px;padding:3px 7px}
+    #sim3d .sim-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+    #sim3d button{min-width:44px;min-height:44px;padding:6px 12px;border-radius:10px;border:1px solid #3a3f43;background:#17191b;color:#efedeb;font:inherit;font-weight:700}
+    #sim3d button[aria-pressed="true"]{background:#ad1515;border-color:#e5252a;color:#fff}
+    #sim3d #sim-go{background:#ad1515;border-color:#e5252a;color:#fff;min-width:110px}
+    #sim3d input[type=range]{flex:1;min-width:120px;height:44px;accent-color:#e5252a}
+    #sim3d .sim-note{margin:0;font-size:12.5px;color:#ff5a52;line-height:1.35}
+    @media (orientation:landscape) and (max-height:520px){#sim3d .sim-note{display:none}}
+  </style>
+  <div class="sim-top"><b>${esc(sc.name)} · ${esc(sc.field)}</b><button type="button" id="sim-close">Close</button></div>
+  <div class="sim-stage"><canvas id="sim-canvas" tabindex="0" role="img" aria-label="The break in 3D. Drag to turn the view, pinch or use the buttons to zoom, tap a bunker or a man to look at it."></canvas>
+    <div class="sim-say" aria-live="polite"><span id="sim-phase"></span><span id="sim-look"></span></div></div>
+  <div class="sim-row"><button type="button" id="sim-go" aria-pressed="false">Play</button>
+    <input type="range" id="sim-scrub" min="0" max="1000" value="0" aria-label="Where the break has got to"/>
+    <button type="button" id="sim-speed" aria-label="Speed: full">1×</button></div>
+  <div class="sim-row" role="group" aria-label="Turn the view">
+    <button type="button" data-v="yaw:-0.26" aria-label="Turn left">↶</button><button type="button" data-v="yaw:0.26" aria-label="Turn right">↷</button>
+    <button type="button" data-v="pitch:0.14" aria-label="Look from higher">▲</button><button type="button" data-v="pitch:-0.14" aria-label="Look from lower">▼</button>
+    <button type="button" data-v="zoom:0.8" aria-label="Closer">+</button><button type="button" data-v="zoom:1.25" aria-label="Further away">−</button>
+    <button type="button" data-v="fit:0">Whole field</button><button type="button" id="sim-lanes" aria-pressed="true">Lanes</button></div>
+  <p class="sim-note">Bunker heights are the makers' listed sizes, not measured${sc.unlisted.length ? `; ${esc(sc.unlisted.join(", "))} has none listed and is drawn flat` : ""}. A picture of the break, not what a man can see.</p>`;
+  const back = document.activeElement;
+  const under = [...document.body.children].filter(c => c.tagName !== "SCRIPT" && !c.inert);
+  under.forEach(c => { c.inert = true; });
+  document.body.appendChild(el);
+  const cv = el.querySelector("#sim-canvas");
+  sim = {el, cv, sc, back, under, T: 0, playing: false, raf: 0, last: 0, speed: 1, lanes: true, dpr: 1, hits: [], view: {...simFit(sc), pick: null}, ptr: new Map(), moved: 0};
+  el.querySelector("#sim-close").onclick = () => closeSim3d();
+  el.querySelector("#sim-go").onclick = () => simPlay(!sim.playing);
+  el.querySelector("#sim-lanes").onclick = () => { sim.lanes = !sim.lanes; simDraw(); };
+  el.querySelector("#sim-speed").onclick = e => { sim.speed = sim.speed === 1 ? 0.5 : sim.speed === 0.5 ? 0.25 : 1; e.currentTarget.textContent = sim.speed === 1 ? "1×" : sim.speed === 0.5 ? "½×" : "¼×"; e.currentTarget.setAttribute("aria-label", "Speed: " + (sim.speed === 1 ? "full" : sim.speed === 0.5 ? "half" : "quarter")); };
+  // The scrub bar holds the break wherever he drags it. Only the canvas is
+  // redrawn: a finger holding a slider never has the slider rebuilt under it.
+  el.querySelector("#sim-scrub").oninput = e => { cancelAnimationFrame(sim.raf); sim.playing = false; sim.T = Number(e.target.value) / 1000 * simTotal(sim.sc); simDraw(); };
+  el.querySelectorAll("[data-v]").forEach(b => { b.onclick = () => { const [w, n] = b.dataset.v.split(":"); simView(w, Number(n)); }; });
+  // One finger turns the view, two pinch it; a finger that lifts where it
+  // landed is a tap on what is under it.
+  const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener("pointerdown", e => { try { cv.setPointerCapture(e.pointerId); } catch(err) {} sim.ptr.set(e.pointerId, at(e)); if(sim.ptr.size === 1){ sim.moved = 0; sim.down = at(e); } e.preventDefault(); });
+  cv.addEventListener("pointermove", e => {
+    if(!sim || !sim.ptr.has(e.pointerId)) return;
+    const was = sim.ptr.get(e.pointerId), nowAt = at(e);
+    if(sim.ptr.size === 1){
+      const dx = nowAt[0] - was[0], dy = nowAt[1] - was[1];
+      sim.moved += Math.abs(dx) + Math.abs(dy);
+      sim.ptr.set(e.pointerId, nowAt);
+      if(sim.moved > FIELD_TAP_SLOP){ sim.view.yaw -= dx * 0.008; sim.view.pitch = Math.max(0.12, Math.min(1.5, sim.view.pitch + dy * 0.006)); simDraw(); }
+    } else {
+      const other = [...sim.ptr.entries()].find(([id]) => id !== e.pointerId)[1];
+      const d0 = Math.hypot(was[0] - other[0], was[1] - other[1]), d1 = Math.hypot(nowAt[0] - other[0], nowAt[1] - other[1]);
+      sim.ptr.set(e.pointerId, nowAt); sim.moved += 99;
+      if(d0 > 4 && d1 > 4) simView("zoom", d0 / d1);
+    }
+  });
+  const lift = e => {
+    if(!sim || !sim.ptr.has(e.pointerId)) return;
+    const tap = e.type === "pointerup" && sim.ptr.size === 1 && sim.moved <= FIELD_TAP_SLOP;
+    sim.ptr.delete(e.pointerId);
+    if(tap) simTap(...at(e));
+  };
+  cv.addEventListener("pointerup", lift); cv.addEventListener("pointercancel", lift);
+  cv.addEventListener("wheel", e => { e.preventDefault(); simView("zoom", e.deltaY > 0 ? 1.1 : 0.9); }, {passive: false});
+  cv.addEventListener("contextmenu", e => e.preventDefault());
+  window.addEventListener("resize", simSize);
+  window.addEventListener("keydown", simKey, true);
+  window.addEventListener("blur", simHide);
+  document.addEventListener("visibilitychange", simHide);
+  if(window.ResizeObserver){ sim.ro = new ResizeObserver(simSize); sim.ro.observe(cv.parentNode); }
+  simSize();
+  try { el.querySelector("#sim-go").focus(); } catch(e) {}
+  // It runs when he opens it, unless he has asked the phone for less motion.
+  if(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) simPlay(true);
+};
+window.closeSim3d = () => {
+  if(!sim) return;
+  cancelAnimationFrame(sim.raf);
+  const {back, under, ro, el} = sim;
+  if(ro) ro.disconnect();
+  window.removeEventListener("resize", simSize);
+  window.removeEventListener("keydown", simKey, true);
+  window.removeEventListener("blur", simHide);
+  document.removeEventListener("visibilitychange", simHide);
+  el.remove(); sim = null;
+  under.forEach(c => { c.inert = false; });
+  if(back && back.isConnected && back.focus) try { back.focus(); } catch(e) {}
+};
+// For the suite: the scene, the clock and where a field point lands on screen.
+window.sim3d = {
+  get open(){ return !!sim; },
+  state(){ return sim ? {T: sim.T, total: simTotal(sim.sc), playing: sim.playing, view: {...sim.view}, lanes: sim.lanes, men: sim.sc.men.map(m => ({id: m.id, legs: m.legs.map(l => l.bunker), ...simManAt(m, sim.T)})), hits: sim.hits.map(h => ({kind: h.kind, id: h.id, x: h.x, y: h.y})), unlisted: sim.sc.unlisted} : null; },
+  seek(T){ if(sim){ cancelAnimationFrame(sim.raf); sim.playing = false; sim.T = Math.max(0, Math.min(simTotal(sim.sc), T)); simDraw(); } },
+  point(q){ if(!sim) return null; const r = sim.cv.getBoundingClientRect(); return simCamera(sim.view, r.width, r.height).point(q); },
+  heights: BUNKER_LISTED_M, mesh: simMesh
+};
+
 // Repaint just the field SVGs. A full render() per frame rebuilt the entire
 // document — including the division table — sixty times a second.
 function paintField(){
@@ -19497,6 +19962,8 @@ const HELP = {
     how:["Tap a break to pick it. The five paths redraw on the event layout.",
          "Play the break runs it, so you can watch who leaves first.",
          "Face and Shot set where each man looks and what he lanes. Lane 2 adds a secondary lane, drawn dashed beside the first.",
+         "Then on a man's row is where he moves after he plants, and where he goes after that. The field draws it dashed and his card says it.",
+         "Play it in 3D runs the break on a 3D field: the runs, each man's lanes and his moves after the break. Pause anywhere, then drag to turn the view, pinch to zoom, and tap a bunker, a man or the ground to look at it.",
          "Names writes the bunker codes on the field. Off by default, because on a phone forty-five of them cover the break.",
          "The twelve are named your way, and + Yours under the field writes a play of your own. Team lists them all; name them once and every screen uses your word.",
          "A play of your own adds to the list: name it, tap the bunker each of the five plants on, and the app draws the runs.",
@@ -19728,6 +20195,8 @@ const HELP = {
 };
 /* The questions a coach actually asks, in the words he asks them. */
 const HELP_Q = [
+  ["Can I watch a play in 3D?", "Yes. On Playbook, pick the call and tap Play it in 3D under Play the break. It runs the break, each man's lanes as you set them with Shot and Lane 2, and the moves you set with Then. Pause it or drag the bar to any moment, drag the field to turn the view, pinch or use + and − to zoom, and tap a bunker, a man or the ground to circle it. Bunker heights are the makers' listed sizes, not measured, so it is a picture of the break and not what a man can see over a bunker. Sightlines is still where a lane is judged."],
+  ["How do I give a man a second move?", "On Playbook, open Direct the five and tap Then on his row. Pick the bunker he moves to after he plants, and a second one if he moves again. Stays where he plants takes it off. The flat field draws the move dashed, his card says it, and Play it in 3D runs it after the five are set."],
   ["Where do I keep photographers and media crews?", "Open More → Media. Add the contacts you know, then search by name, location or event and filter Photo, Video or Media crew. Gridlock does not book coverage or verify availability. Full backups and optional League sync include these contacts; squad and match shares do not."],
   ["Can I print the schedule or reports?", "Yes. Open Schedule, Reports or the daily bunker table and tap Print / Save PDF. Schedule prints your selected team's games in the selected division, or all games in that division if no team is chosen. Reports and the daily table keep your filters. Choose an available printer or Save as PDF in your browser. A wireless printer must be available to your device; printing does not change your season."],
   ["Who is playing at the World Cup?", "Scout › Division › NXL World Cup 2026, then pick the division from the list under it. Every team entered is there with its registration, read off PBLeagues on 8 Nov 2026. Tap a team to put it in the right pit. Their rosters come from the event data file: load it under More › Account & backups › Event data, and each entry's roster and its people's published history show on the pit card. Without it, paste their roster from a screenshot on the pit card."],
