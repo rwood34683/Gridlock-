@@ -31,3 +31,23 @@ ios/App/App/public/gridlock-cloud.js
 # the same two files into its shell.
 android/app/src/main/assets/public/gridlock-config.js
 android/app/src/main/assets/public/gridlock-cloud.js
+
+# Keys, passwords and signing material. Never commit these.
+*.pem
+*.p8
+*.p12
+*.pfx
+*.key
+*.mobileprovision
+*.cer
+id_rsa*
+id_ed25519*
+secrets.*
+*.secret
+credentials.json
+service-account*.json
+google-services.json
+GoogleService-Info.plist
+.npmrc
+.netrc
+build/
