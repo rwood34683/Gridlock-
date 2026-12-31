@@ -15800,6 +15800,37 @@ function simOpen(a, c, list){
   const mine = (o, q) => bunkerBoxes(o).some(k => Math.abs(q[0] - k.x) <= k.w / 2 + 1.5 && Math.abs(q[1] - k.y) <= k.h / 2 + 1.5);
   return !list.some(o => !mine(o, a) && !mine(o, c) && bunkerBoxes(o).some(k => segHitsBox(a[0], a[1], c[0], c[1], k.x, k.y, k.w / 2, k.h / 2)));
 }
+/* Paint down the lane (owner, 31 Dec 2026). A lane runs to where it lands on
+ * the measured layout: the bunker he was told to shoot, or for a direction,
+ * the first footprint in the way or the edge of the field. Flat, as every
+ * lane in the app is judged. With a speed chosen, one ball flies each lane at
+ * that speed in real seconds and the lane says how long it takes. The speed
+ * is the coach's (his field's limit), never shipped: with none chosen the
+ * lane says its length and nothing flies. The time is distance over that
+ * speed; real paint slows on the way, so it is the least it can take. */
+const SIM_FPS = [240, 250, 260, 270, 280, 290, 300];
+let _simFps = 0;                                // page memory: his choice until the app closes
+function simLaneEnd(xy, deg, sc){
+  const a = deg * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a), list = sc.L.bunkers;
+  const own = o => bunkerBoxes(o).some(k => Math.abs(xy[0] - k.x) <= k.w / 2 + 1.5 && Math.abs(xy[1] - k.y) <= k.h / 2 + 1.5);
+  const others = list.filter(o => !own(o)).map(o => ({o, boxes: bunkerBoxes(o)}));
+  for(let d = 0.5; d < sc.W + sc.H; d += 0.5){
+    const x = xy[0] + dx * d, y = xy[1] + dy * d;
+    if(x < 0 || y < 0 || x > sc.W || y > sc.H) return {to: [Math.max(0, Math.min(sc.W, x)), Math.max(0, Math.min(sc.H, y))], lands: null};
+    const hit = others.find(q => q.boxes.some(k => Math.abs(x - k.x) <= k.w / 2 && Math.abs(y - k.y) <= k.h / 2));
+    if(hit) return {to: [x, y], lands: hit.o.id};
+  }
+  return {to: xy, lands: null};
+}
+const simSecs = ft => _simFps ? ft / _simFps : null;
+const simShotWord = sh => `${Math.round(sh.ft)} ft${sh.secs === null ? "" : ` · ${sh.secs.toFixed(2)} s or more`}`;
+function simPaintLoop(){
+  if(!sim) return;
+  cancelAnimationFrame(sim.praf); sim.praf = 0;
+  const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(!_simFps || !sim.lanes || sim.away || still) return;
+  sim.praf = requestAnimationFrame(() => { if(sim && !sim.playing) simDraw(); simPaintLoop(); });
+}
 function simOpenLines(now, foe){
   const list = sim.sc.L.bunkers, out = [];
   now.forEach(a => foe.forEach(c => { if(simOpen(a.s.xy, c.s.xy, list)) out.push([a, c]); }));
@@ -15917,16 +15948,34 @@ function simDraw(){
     }
   });
   // Lanes, last and in white over black, so they read against both paints.
+  sim.shots = [];
+  const flying = _simFps && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches), clock = performance.now() / 1000;
+  // One lane's paint: how far, how long, and the ball on its way.
+  const paint = (who, them, second, from, to, lands) => {
+    const ft = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]), sh = {id: who, them, second, ft, secs: simSecs(ft), lands, from: from.slice(0, 2), to: to.slice(0, 2)};
+    sim.shots.push(sh);
+    const end = cam.point(to);
+    if(end){ g.font = "700 12px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "bottom"; const word = `${Math.round(ft)} ft${sh.secs === null ? "" : " · " + sh.secs.toFixed(2) + " s+"}`; g.lineWidth = 3; g.strokeStyle = "rgba(0,0,0,.85)"; g.strokeText(word, end.x, end.y - 6); g.fillStyle = "#fff"; g.fillText(word, end.x, end.y - 6); }
+    if(!flying || ft < 1) return;
+    // Real seconds: the ball covers the lane at the speed he chose, waits a
+    // beat, and goes again. Slowed with the speed button, to be watched.
+    const gone = (clock * sim.speed + who * 0.07 + (them ? 0.11 : 0)) % (sh.secs + 0.4) * _simFps;
+    if(gone > ft) return;
+    const at = u => [0, 1, 2].map(i => from[i] + (to[i] - from[i]) * u), c = cam.point(at(gone / ft));
+    line(at(Math.max(0, (gone - 5) / ft)), at(gone / ft), "rgba(255,255,255,.55)", 2);
+    if(c){ const r = Math.max(2.5, Math.min(6, cam.F * 0.11 / c.z)); g.beginPath(); g.arc(c.x, c.y, r, 0, Math.PI * 2); g.fillStyle = "#ffd23f"; g.fill(); g.strokeStyle = "#000"; g.lineWidth = 1; g.stroke(); }
+  };
   if(sim.lanes) now.forEach(({m, s}) => {
     const gun = EYE_STANDING_M * SIM_FT, from = [s.xy[0], s.xy[1], gun];
     const lane = (val, second) => {
-      let to, ring = null;
+      let to, ring = null, lands = null;
       const deg = shotLane(val);
-      if(deg !== null){ const a = deg * Math.PI / 180; to = [s.xy[0] + Math.cos(a) * 34, s.xy[1] + Math.sin(a) * 34, gun]; }
-      else if(val){ const o = sc.bunkers.find(x => x.b.id === val); if(!o) return; to = [o.b.x, o.b.y, Math.min(gun, o.top || gun)]; ring = o; }
+      if(deg !== null){ const e = simLaneEnd(s.xy, deg, sc); to = [e.to[0], e.to[1], gun]; lands = e.lands; }
+      else if(val){ const o = sc.bunkers.find(x => x.b.id === val); if(!o) return; to = [o.b.x, o.b.y, Math.min(gun, o.top || gun)]; ring = o; lands = val; }
       else { const a = (m.d.face != null ? m.d.face * Math.PI / 180 : s.heading); to = [s.xy[0] + Math.cos(a) * 26, s.xy[1] + Math.sin(a) * 26, gun]; }
       line(from, to, "rgba(0,0,0,.6)", second ? 3.4 : 4.4);
       line(from, to, "#fff", second ? 1.4 : 2.2, second ? [5, 4] : val ? [] : [2, 5]);
+      if(val) paint(m.id, false, second, from, to, lands);
       if(ring){ const c = cam.point([ring.b.x, ring.b.y, ring.top]); if(c){ g.beginPath(); g.arc(c.x, c.y, 9, 0, Math.PI * 2); g.strokeStyle = "#000"; g.lineWidth = 3.4; g.stroke(); g.strokeStyle = "#fff"; g.lineWidth = 1.4; g.setLineDash(second ? [3, 3] : []); g.stroke(); g.setLineDash([]); } }
     };
     lane(m.d.shot, false);
@@ -15938,6 +15987,7 @@ function simDraw(){
     const o = m.lane && sc.bunkers.find(x => x.b.id === m.lane.to); if(!o) return;
     const gun = EYE_STANDING_M * SIM_FT, from = [s.xy[0], s.xy[1], gun], to = [o.b.x, o.b.y, Math.min(gun, o.top || gun)];
     line(from, to, "rgba(0,0,0,.6)", 4); line(from, to, "#fff", 1.8, [1, 5]);
+    paint(m.id, true, false, from, to, m.lane.to);
   });
   // Open lines between the two fives at this moment, over flat footprints.
   sim.open = foe.length ? simOpenLines(now, foe) : [];
@@ -15971,6 +16021,11 @@ function simSay(){
     op.textContent = `Open lines now: ${mine} of your ${sc.men.length} on theirs · ${theirs} of their ${sc.them.length} on yours`;
   }
   el.querySelector("#sim-oppnote").textContent = sc.oppNote;
+  // The lanes of the man he is looking at, in words; else how many are drawn.
+  const pk = String(sim.view.pick || ""), mine = sim.shots.filter(x => (pk.startsWith("t:") ? x.them : !x.them) && pk.slice(2) === String(x.id) && !pk.startsWith("b:"));
+  const lanesWord = !sim.lanes ? "" : mine.length ? mine.map(x => `${x.second ? "Lane 2" : "Lane"}${x.lands ? " to " + bunkerLabel(x.lands) : " to the edge of the field"}: ${simShotWord(x)}`).join(" · ")
+    : sim.shots.length ? `${sim.shots.length} lane${sim.shots.length === 1 ? "" : "s"} drawn to where they land. Tap a man for his.` : "No lane is set on this call. Shot and Lane 2 on a man's row set them.";
+  el.querySelector("#sim-shots").textContent = lanesWord + (_simFps && sim.shots.length ? " Time is the distance at the speed you chose; real paint slows, so it takes at least that long." : "");
 }
 function simTick(now){
   if(!sim || !sim.playing) return;
@@ -16033,7 +16088,9 @@ function simKey(e){
   const map = {ArrowLeft: ["yaw", -0.12], ArrowRight: ["yaw", 0.12], ArrowUp: ["pitch", 0.08], ArrowDown: ["pitch", -0.08], "+": ["zoom", 0.87], "=": ["zoom", 0.87], "-": ["zoom", 1.15]};
   if(map[k]){ e.preventDefault(); simView(map[k][0], map[k][1]); }
 }
-const simHide = () => { if(sim && sim.playing) simPlay(false); };
+const simHide = () => { if(!sim) return; sim.away = true; cancelAnimationFrame(sim.praf); sim.praf = 0; if(sim.playing) simPlay(false); };
+const simVis = () => document.hidden ? simHide() : simBack();
+const simBack = () => { if(!sim || document.hidden) return; sim.away = false; simPaintLoop(); };
 window.openSim3d = () => {
   if(sim) return;
   if(!callSet()) return flash("Pick the call first — the 3D view plays the call you are on.");
@@ -16061,10 +16118,21 @@ window.openSim3d = () => {
     #sim3d .sim-lab{font-size:13px;font-weight:700;color:#3d8bff}
     #sim3d [hidden]{display:none}
     #sim3d .sim-note:empty{display:none}
+    #sim3d .sim-more{display:flex;flex-direction:column;gap:6px}
+    #sim3d #sim-moreb{display:none}
+    /* A short screen has no room for the two pickers under the field, so
+       they open over it from a button beside Close. */
+    @media (max-height:640px){
+      #sim3d #sim-moreb{display:inline-block}
+      #sim3d .sim-top b{font-size:13px}
+      #sim3d .sim-more{display:none}
+      #sim3d.more .sim-more{display:flex;position:absolute;z-index:2;left:10px;right:10px;top:calc(env(safe-area-inset-top,0px) + 60px);max-height:calc(100% - 70px);overflow:auto;
+        background:#0b0c0d;border:1px solid #3a3f43;border-radius:10px;padding:8px}
+    }
     #sim3d .sim-note{margin:0;font-size:12.5px;color:#ff5a52;line-height:1.35}
     @media (orientation:landscape) and (max-height:520px){#sim3d .sim-note{display:none}}
   </style>
-  <div class="sim-top"><b>${esc(sc.name)} · ${esc(sc.field)}</b><button type="button" id="sim-close">Close</button></div>
+  <div class="sim-top"><b>${esc(sc.name)} · ${esc(sc.field)}</b><button type="button" id="sim-moreb" aria-expanded="false" aria-controls="sim-more">Their break · Paint</button><button type="button" id="sim-close">Close</button></div>
   <div class="sim-stage"><canvas id="sim-canvas" tabindex="0" role="img" aria-label="The break in 3D. Drag to turn the view, pinch or use the buttons to zoom, tap a bunker or a man to look at it."></canvas>
     <div class="sim-say" aria-live="polite"><span id="sim-phase"></span><span id="sim-look"></span><span id="sim-open" hidden></span></div></div>
   <div class="sim-row"><button type="button" id="sim-go" aria-pressed="false">Play</button>
@@ -16075,20 +16143,23 @@ window.openSim3d = () => {
     <button type="button" data-v="pitch:0.14" aria-label="Look from higher">▲</button><button type="button" data-v="pitch:-0.14" aria-label="Look from lower">▼</button>
     <button type="button" data-v="zoom:0.8" aria-label="Closer">+</button><button type="button" data-v="zoom:1.25" aria-label="Further away">−</button>
     <button type="button" data-v="fit:0">Whole field</button><button type="button" id="sim-lanes" aria-pressed="true">Lanes</button><button type="button" id="sim-lines" aria-pressed="true" hidden>Open lines</button></div>
-  <div class="sim-row"><label for="sim-opp" class="sim-lab">Their break</label><select id="sim-opp">${simOppChoices().map(o => `<option value="${esc(o.v)}">${esc(o.label)}</option>`).join("")}</select></div>
-  <p class="sim-note" id="sim-oppnote"></p>
+  <div class="sim-more" id="sim-more"><div class="sim-row"><label for="sim-opp" class="sim-lab">Their break</label><select id="sim-opp">${simOppChoices().map(o => `<option value="${esc(o.v)}">${esc(o.label)}</option>`).join("")}</select></div>
+  <div class="sim-row"><label for="sim-fps" class="sim-lab" style="color:#ffd23f">Paint speed</label><select id="sim-fps"><option value="0">Not set: lanes show distance only</option>${SIM_FPS.map(n => `<option value="${n}"${n === _simFps ? " selected" : ""}>${n} feet a second</option>`).join("")}</select></div>
+  <p class="sim-note" id="sim-oppnote"></p><p class="sim-note" id="sim-shots"></p></div>
   <p class="sim-note">Bunker heights are the makers' listed sizes, not measured${sc.unlisted.length ? `; ${esc(sc.unlisted.join(", "))} has none listed and is drawn flat` : ""}. A picture of the break, not what a man can see.</p>`;
   const back = document.activeElement;
   const under = [...document.body.children].filter(c => c.tagName !== "SCRIPT" && !c.inert);
   under.forEach(c => { c.inert = true; });
   document.body.appendChild(el);
   const cv = el.querySelector("#sim-canvas");
-  sim = {el, cv, sc, back, under, T: 0, playing: false, raf: 0, last: 0, speed: 1, lanes: true, lines: true, open: [], dpr: 1, hits: [], view: {...simFit(sc), pick: null}, ptr: new Map(), moved: 0};
+  sim = {el, cv, sc, back, under, T: 0, playing: false, raf: 0, last: 0, speed: 1, lanes: true, lines: true, open: [], shots: [], praf: 0, away: false, dpr: 1, hits: [], view: {...simFit(sc), pick: null}, ptr: new Map(), moved: 0};
   el.querySelector("#sim-close").onclick = () => closeSim3d();
+  el.querySelector("#sim-moreb").onclick = e => { const on = el.classList.toggle("more"); e.currentTarget.setAttribute("aria-expanded", String(on)); };
   el.querySelector("#sim-go").onclick = () => simPlay(!sim.playing);
-  el.querySelector("#sim-lanes").onclick = () => { sim.lanes = !sim.lanes; simDraw(); };
+  el.querySelector("#sim-lanes").onclick = () => { sim.lanes = !sim.lanes; simDraw(); simPaintLoop(); };
   el.querySelector("#sim-lines").onclick = () => { sim.lines = !sim.lines; simDraw(); };
   el.querySelector("#sim-opp").onchange = e => simSetOpp(e.target.value);
+  el.querySelector("#sim-fps").onchange = e => { const n = Number(e.target.value); _simFps = SIM_FPS.includes(n) ? n : 0; simDraw(); simPaintLoop(); };
   el.querySelector("#sim-speed").onclick = e => { sim.speed = sim.speed === 1 ? 0.5 : sim.speed === 0.5 ? 0.25 : 1; e.currentTarget.textContent = sim.speed === 1 ? "1×" : sim.speed === 0.5 ? "½×" : "¼×"; e.currentTarget.setAttribute("aria-label", "Speed: " + (sim.speed === 1 ? "full" : sim.speed === 0.5 ? "half" : "quarter")); };
   // The scrub bar holds the break wherever he drags it. Only the canvas is
   // redrawn: a finger holding a slider never has the slider rebuilt under it.
@@ -16125,9 +16196,10 @@ window.openSim3d = () => {
   window.addEventListener("resize", simSize);
   window.addEventListener("keydown", simKey, true);
   window.addEventListener("blur", simHide);
-  document.addEventListener("visibilitychange", simHide);
+  window.addEventListener("focus", simBack);
+  document.addEventListener("visibilitychange", simVis);
   if(window.ResizeObserver){ sim.ro = new ResizeObserver(simSize); sim.ro.observe(cv.parentNode); }
-  simSize();
+  simSize(); simPaintLoop();
   try { el.querySelector("#sim-go").focus(); } catch(e) {}
   // It runs when he opens it, unless he has asked the phone for less motion.
   if(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) simPlay(true);
@@ -16140,7 +16212,9 @@ window.closeSim3d = () => {
   window.removeEventListener("resize", simSize);
   window.removeEventListener("keydown", simKey, true);
   window.removeEventListener("blur", simHide);
-  document.removeEventListener("visibilitychange", simHide);
+  window.removeEventListener("focus", simBack);
+  document.removeEventListener("visibilitychange", simVis);
+  cancelAnimationFrame(sim.praf);
   el.remove(); sim = null;
   under.forEach(c => { c.inert = false; });
   if(back && back.isConnected && back.focus) try { back.focus(); } catch(e) {}
@@ -16148,7 +16222,7 @@ window.closeSim3d = () => {
 // For the suite: the scene, the clock and where a field point lands on screen.
 window.sim3d = {
   get open(){ return !!sim; },
-  state(){ return sim ? {T: sim.T, total: simTotal(sim.sc), playing: sim.playing, view: {...sim.view}, lanes: sim.lanes, lines: sim.lines, opp: sim.sc.opp, open: sim.open.map(o => [o[0].m.id, o[1].m.id]), them: sim.sc.them.map(m => ({id: m.id, bunker: m.bunker, lane: m.lane, ...simManAt(m, sim.T)})), men: sim.sc.men.map(m => ({id: m.id, legs: m.legs.map(l => l.bunker), ...simManAt(m, sim.T)})), hits: sim.hits.map(h => ({kind: h.kind, id: h.id, x: h.x, y: h.y})), unlisted: sim.sc.unlisted} : null; },
+  state(){ return sim ? {T: sim.T, total: simTotal(sim.sc), playing: sim.playing, view: {...sim.view}, lanes: sim.lanes, fps: _simFps, shots: sim.shots.map(x => ({...x})), painting: !!sim.praf && !sim.away, lines: sim.lines, opp: sim.sc.opp, open: sim.open.map(o => [o[0].m.id, o[1].m.id]), them: sim.sc.them.map(m => ({id: m.id, bunker: m.bunker, lane: m.lane, ...simManAt(m, sim.T)})), men: sim.sc.men.map(m => ({id: m.id, legs: m.legs.map(l => l.bunker), ...simManAt(m, sim.T)})), hits: sim.hits.map(h => ({kind: h.kind, id: h.id, x: h.x, y: h.y})), unlisted: sim.sc.unlisted} : null; },
   seek(T){ if(sim){ cancelAnimationFrame(sim.raf); sim.playing = false; sim.T = Math.max(0, Math.min(simTotal(sim.sc), T)); simDraw(); } },
   point(q){ if(!sim) return null; const r = sim.cv.getBoundingClientRect(); return simCamera(sim.view, r.width, r.height).point(q); },
   heights: BUNKER_LISTED_M, mesh: simMesh, choices: simOppChoices, setOpp: simSetOpp
@@ -21248,6 +21322,7 @@ const HELP = {
 /* The questions a coach actually asks, in the words he asks them. */
 const HELP_Q = [
   ["Can I watch a play in 3D?", "Yes. On Playbook, pick the call and tap Play it in 3D under Play the break. It runs the break, each man's lanes as you set them with Shot and Lane 2, and the moves you set with Then. Pause it or drag the bar to any moment, drag the field to turn the view, pinch or use + and − to zoom, and tap a bunker, a man or the ground to circle it. Bunker heights are the makers' listed sizes, not measured, so it is a picture of the break and not what a man can see over a bunker. Sightlines is still where a lane is judged."],
+  ["How far is a lane, and how long does the paint take?", "In Play it in 3D every lane you set with Shot or Lane 2 is drawn to where it lands on the measured field: the bunker you named, or for a direction, the first bunker in the way or the edge of the field. Its length in feet is at the end of it. Choose Paint speed, your field's limit, and a ball flies each lane at that speed and the lane says the seconds. That time is the distance at the speed you chose; real paint slows on the way, so it takes at least that long. The app ships no speed: with none chosen it shows distance only. Tap a man to read his lanes in words."],
   ["Can I run my call against their break in 3D?", "Yes. In Play it in 3D, choose Their break under the controls. With a team in the right pit it offers the five you logged on this point, where they plant most once three fives are logged, and the call the read expects; any call can be picked as a what-if. They run from the far end in blue on the same clock. Open lines shows which men have nothing between them at that moment, over the flat footprints, as Sightlines judges a lane. It does not say who is shot or who wins, and a named call for them is the app's five for that call, not theirs."],
   ["How do I give a man a second move?", "On Playbook, open Direct the five and tap Then on his row. Pick the bunker he moves to after he plants, and a second one if he moves again. Stays where he plants takes it off. The flat field draws the move dashed, his card says it, and Play it in 3D runs it after the five are set."],
   ["Where do I keep photographers and media crews?", "Open More → Media. Add the contacts you know, then search by name, location or event and filter Photo, Video or Media crew. Gridlock does not book coverage or verify availability. Full backups and optional League sync include these contacts; squad and match shares do not."],

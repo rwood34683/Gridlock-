@@ -190,6 +190,43 @@ const {chromium}=require("playwright-core"),{launchOptions}=require("../scripts/
    assert.ok(st.them.every(m=>m.lane===null),"no lane of theirs is drawn that he never logged");
    assert.match(await p.locator("#sim-oppnote").innerText(),/as you logged it on this point/);
   });
+  await check("a lane runs to where it lands, says how far, and with a speed chosen the paint flies it and says how long",async p=>{
+   const set=await p.evaluate(()=>{const ps=currentPaths(),L=curLayout();const tgt=L.bunkers.find(b=>b.x>fieldW()/2+20);setDirect(ps[0].id,"shot",tgt.id);setDirect(ps[1].id,"shot","@0");setDirect(ps[1].id,"shot2","@-45");return {a:ps[0].id,b:ps[1].id,tgt:{id:tgt.id,x:tgt.x,y:tgt.y}};});
+   await p.locator("#sim3d-open").click();await p.evaluate(()=>sim3d.seek(1));
+   let st=await p.evaluate(()=>sim3d.state());
+   assert.equal(st.fps,0,"no speed is shipped");assert.equal(st.shots.length,3,"only lanes he set, never the facing stub");
+   assert.ok(st.shots.every(x=>x.secs===null),"no time without a speed");assert.equal(st.painting,false,"nothing flies without a speed");
+   const a=st.shots.find(x=>x.id===set.a),me=st.men.find(m=>m.id===set.a);
+   assert.equal(a.lands,set.tgt.id);assert.ok(Math.abs(a.ft-Math.hypot(set.tgt.x-me.xy[0],set.tgt.y-me.xy[1]))<1.5,"the length is the distance on the measured field");
+   // A direction lane ends on the first footprint in the way or the field's edge, never a fixed stub.
+   const chk=await p.evaluate(id=>{const st=sim3d.state(),W=fieldW(),H=fieldH(),L=curLayout().bunkers;return st.shots.filter(x=>x.id===id).map(x=>{const inBox=L.find(o=>bunkerBoxes(o).some(k=>Math.abs(x.to[0]-k.x)<=k.w/2+0.01&&Math.abs(x.to[1]-k.y)<=k.h/2+0.01));const edge=x.to[0]<=0.01||x.to[1]<=0.01||x.to[0]>=W-0.01||x.to[1]>=H-0.01;return {lands:x.lands,inBox:inBox?inBox.id:null,edge,second:x.second};});},set.b);
+   assert.equal(chk.length,2);chk.forEach(c=>assert.ok(c.lands?c.inBox===c.lands:c.edge,JSON.stringify(c)));
+   assert.match(await p.locator("#sim-shots").innerText(),/3 lanes drawn to where they land/);
+   // Choosing the speed gives the time: distance over speed, said as the least it takes.
+   await p.locator("#sim-fps").selectOption("280");
+   st=await p.evaluate(()=>sim3d.state());
+   st.shots.forEach(x=>assert.ok(Math.abs(x.secs-x.ft/280)<1e-9));
+   assert.match(await p.locator("#sim-shots").innerText(),/real paint slows, so it takes at least that long/);
+   assert.equal(st.painting,false,"reduced motion: the time shows and nothing flies");
+   const box=await p.locator("#sim-canvas").boundingBox(),man=st.hits.find(h=>h.kind==="m"&&h.id===set.a);
+   await p.mouse.click(box.x+man.x,box.y+man.y);
+   assert.match(await p.locator("#sim-shots").innerText(),new RegExp("^Lane to .+: \\d+ ft · \\d\\.\\d\\d s or more"));
+   await p.locator("#sim-close").click();await p.locator("#sim3d-open").click();
+   assert.equal(await p.locator("#sim-fps").inputValue(),"280","his speed is kept while the app is open");
+   assert.equal(await p.evaluate(()=>Object.keys(S).some(k=>/fps/i.test(k))),false,"and never saved in the season");
+  });
+  await check("with motion allowed the paint flies while paused and stops when the app loses focus",async p=>{
+   await p.evaluate(()=>setDirect(currentPaths()[0].id,"shot","@0"));
+   await p.locator("#sim3d-open").click();await p.locator("#sim-go").click();
+   assert.equal(await p.evaluate(()=>sim3d.state().painting),false);
+   await p.locator("#sim-fps").selectOption("300");
+   assert.deepEqual(await p.evaluate(()=>[sim3d.state().playing,sim3d.state().painting]),[false,true]);
+   await p.evaluate(()=>window.dispatchEvent(new Event("blur")));
+   assert.equal(await p.evaluate(()=>sim3d.state().painting),false,"it stops with the app out of focus");
+   await p.evaluate(()=>window.dispatchEvent(new Event("focus")));
+   assert.equal(await p.evaluate(()=>sim3d.state().painting),true);
+   await p.locator("#sim-lanes").click();assert.equal(await p.evaluate(()=>sim3d.state().painting),false,"no lanes, no paint");
+  },{motion:true});
   await check("with no call picked it says so and opens nothing",async p=>{
    await p.evaluate(()=>openSim3d());
    assert.equal(await p.locator("#sim3d").count(),0);assert.match(await root(p),/Pick the call first/);
@@ -198,9 +235,12 @@ const {chromium}=require("playwright-core"),{launchOptions}=require("../scripts/
    await check(`${w}x${h} every control is a 44 px target on screen and the field has room`,async p=>{
     await setMoves(p);await p.locator("#sim3d-open").click();await p.evaluate(()=>sim3d.seek(1.4));
     // With their break on, every control the view has is showing.
-    await p.locator("#sim-opp").selectOption("call:blitz");
+    // On a short screen the two pickers open from a button beside Close.
+    if(h<=640){assert.equal(await p.locator("#sim-opp").isVisible(),false);await p.locator("#sim-moreb").click();assert.equal(await p.locator("#sim-moreb").getAttribute("aria-expanded"),"true");}
+    else assert.equal(await p.locator("#sim-moreb").isVisible(),false);
+    await p.locator("#sim-opp").selectOption("call:blitz");await p.locator("#sim-fps").selectOption("280");
     assert.equal(await p.locator("#sim-lines").isVisible(),true);
-    const r=await p.evaluate(()=>({b:[...document.querySelectorAll("#sim3d button,#sim3d input,#sim3d select")].map(e=>{const q=e.getBoundingClientRect();return {n:e.getAttribute("aria-label")||e.textContent,w:q.width,h:q.height,l:q.left,r:q.right,t:q.top,b:q.bottom};}),c:document.getElementById("sim-canvas").getBoundingClientRect().toJSON(),vw:innerWidth,vh:innerHeight,sw:document.getElementById("sim3d").scrollWidth}));
+    const r=await p.evaluate(()=>({b:[...document.querySelectorAll("#sim3d button,#sim3d input,#sim3d select")].filter(e=>e.getClientRects().length).map(e=>{const q=e.getBoundingClientRect();return {n:e.getAttribute("aria-label")||(e.labels&&e.labels[0]&&e.labels[0].textContent)||e.textContent,w:q.width,h:q.height,l:q.left,r:q.right,t:q.top,b:q.bottom};}),c:document.getElementById("sim-canvas").getBoundingClientRect().toJSON(),vw:innerWidth,vh:innerHeight,sw:document.getElementById("sim3d").scrollWidth}));
     r.b.forEach(b=>{assert.ok(b.w>=43.5&&b.h>=43.5,b.n+" is 44 px");assert.ok(b.l>=0&&b.r<=r.vw+0.5&&b.t>=0&&b.b<=r.vh+0.5,b.n+" is on screen");});
     assert.ok(r.c.height>=120&&r.c.width>=r.vw*0.8,"the field has room: "+r.c.height);
     assert.ok(r.sw<=r.vw,"no sideways scroll");

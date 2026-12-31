@@ -47,6 +47,17 @@ implementation, and do not add a 3D library.
 - It never says who is shot, who wins, or any odds, and never invents a move
   or a lane for them. Keep it that way.
 
+**Paint down the lane** (`simLaneEnd`, `simPaintLoop`, `SIM_FPS`, `_simFps`):
+
+- A set lane is drawn to where it lands on the measured layout (named bunker,
+  else first footprint in the way or the field edge), with its length in feet.
+- **Paint speed** is the coach's choice, 240 to 300 feet a second. None is
+  shipped and it is never saved. With it, a ball flies each lane in real
+  seconds and the lane says distance over speed as "s or more".
+- There is no drag or drop model, and the view never says a shot hits. Do not
+  add a ballistic estimate without a sourced muzzle speed, ball mass and drag
+  figure from the owner.
+
 **Secondary moves** (`then`, `then2` on a man's `S.direct` row):
 
 - Set from **Then** on his row in Direct the five, only through
@@ -80,7 +91,7 @@ implementation, and do not add a 3D library.
 - `web/index.html`: all of the code above (search for "The break in 3D" and
   "Secondary moves"), two Help answers in `HELP_Q`, two lines in
   `HELP.playbook.how`.
-- `test/sim-3d.cjs`: fourteen checks. Registered as `sim-3d` in
+- `test/sim-3d.cjs`: sixteen checks. Registered as `sim-3d` in
   `scripts/run-checks.js`.
 - `docs/SIM-3D.md`: the design and the height table.
 - `CLAUDE.md`: item 96.

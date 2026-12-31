@@ -46,6 +46,37 @@ man is planted there.
 The view never says who is shot, who wins, or any odds. They have no secondary
 moves: the app does not invent one.
 
+## Paint down the lane
+
+Every lane the coach set (Shot, Lane 2) is drawn to where it lands on the
+measured layout, not to a fixed length: the bunker he named, or for a
+direction, the first footprint in the way or the edge of the field
+(`simLaneEnd`, half-foot steps, flat). Its length in feet is printed at the
+end. The dotted "facing" stub of a man with no Shot is not a lane and gets
+neither a length nor paint.
+
+**Paint speed** is the coach's number, his field's limit, chosen from
+240 to 300 feet a second (`SIM_FPS`). None is shipped: with none chosen the
+lanes say distance only and nothing flies. With one chosen, one ball flies
+each lane at that speed in real seconds (slowed by the speed button), and the
+lane says `distance / speed` as "s or more". That is the least the paint can
+take: a real ball slows with drag and drops, and the app models neither, so it
+never says a shot hits. The choice is page memory (`_simFps`), never saved in
+the season.
+
+The paint keeps flying while the break is paused (`simPaintLoop`) and stops
+when the app loses focus, is hidden, Lanes is off, or the phone asks for
+reduced motion; then the time still shows and nothing moves.
+
+On a screen under 640 px tall the two pickers (Their break, Paint speed) open
+over the field from a button beside Close.
+
+## To scale
+
+Positions, footprints, runs, lane ends and distances are all in the feet of
+the measured layout (or of the field he built), drawn through one camera with
+no stretch. Heights are the one part that is not measured; see below.
+
 ## Secondary moves
 
 `then` and `then2` are bunker ids on the man's `S.direct` row, per field and

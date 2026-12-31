@@ -1809,6 +1809,14 @@ More: Whiteboard, Walk, Field builder, Movement, Bunker stats · Lineups, Team, 
     between them at that moment, flat, as Sightlines does. Their lane is drawn
     only where logged three times or more. Never a winner, an elimination or
     odds, and never an invented move or lane for them.
+    **Paint down the lane**: a set lane is drawn to where it lands on the
+    layout (`simLaneEnd`, flat) with its length in feet. **Paint speed** is
+    the coach's choice (`SIM_FPS`, `_simFps`, page memory, never saved, none
+    shipped): with it a ball flies each lane in real seconds and the lane says
+    distance over speed as "s or more", because real paint slows. No drag or
+    drop model, and never "this shot hits". Paint stops on blur, hide, Lanes
+    off and reduced motion. Under 640 px of height the pickers open over the
+    field from a button beside Close.
 
 ## Data (localStorage is the working store; `@capacitor/preferences` mirrors it)
 
