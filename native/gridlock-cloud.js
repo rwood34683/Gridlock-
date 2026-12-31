@@ -73,6 +73,9 @@
   }
 
   function said(msg) { return { ok: false, said: msg }; }
+  function seasonSignIn() {
+    return {ok:false, signInRequired:true, said:"Sync paused. Sign in online with the same email to reconnect. If you're still signed in, sign out first. Your season stays on this device."};
+  }
   function cfg() { return CFG; }
   function cancelled() { return said("Your sign-in changed. Sign in again before sending or removing a season."); }
   window.gridlockCloudConfigure = function (url, anonKey, redirectTo) {
@@ -359,12 +362,14 @@
     },
     async getSeason() {
       var g=generation, t=await token(), s=readSession();
+      if(!s) return seasonSignIn();
       if(g!==generation) return cancelled();
-      if(!t || !s) return said("Sign in to review your cloud copy.");
+      if(!t) return seasonSignIn();
       var id=s.user.id;
       var r=await call("/rest/v1/seasons?owner=eq."+encodeURIComponent(id)+"&select=label,payload,revision,deleted_at,updated_at&limit=1",{},t);
       if(g!==generation || readSession()!==s) return cancelled();
       if(!r.net) return OFFLINE;
+      if(r.status===401 || r.status===403) return seasonSignIn();
       if(!r.ok || !Array.isArray(r.body)) return said("Your cloud copy could not be loaded.");
       var row=r.body[0];
       if(!row) return {ok:true,revision:0,missing:true,user:s.user};
@@ -438,7 +443,7 @@
         if (g !== generation || v !== seasonVersion) return cancelled();
         var t = await token(), s = readSession();
         if (g !== generation || v !== seasonVersion) return cancelled();
-        if (!t || !(s && s.user && s.user.id)) return said("Sign in before turning on League sync.");
+        if (!t || !(s && s.user && s.user.id)) return seasonSignIn();
         var data;
         try { data = typeof payload === "string" ? JSON.parse(payload) : payload; } catch (e) { data = payload; }
         if(!data || typeof data!=="object" || data.format!=="gridlock.coach.copy" || !data.data || typeof data.data!=="object") return said("Choose a complete Gridlock season copy.");
@@ -453,6 +458,7 @@
         var acknowledged=r.net&&r.ok&&r.body?.ok===true&&saveRevision(s.user.id,r.body.revision);
         if(v!==seasonVersion)return cancelled();
         if (!r.net) return OFFLINE;
+        if (r.status===401 || r.status===403) return seasonSignIn();
         if (!r.ok) return said("Your season could not be sent. The server must support safe season sync.");
         if(r.body && r.body.conflict) return {ok:false,conflict:true,said:"Another device changed or removed your cloud copy. Review the cloud copy before sending again. Your phone's season is unchanged."};
         if(!acknowledged) return said("Your upload could not be safely acknowledged. Review the cloud copy before sending again.");

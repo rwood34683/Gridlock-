@@ -13072,8 +13072,10 @@ function logoMark(){
 function headerMark(){
   return `<img data-logo class="brand-logo brand-logo--wide" src="logo-wordmark.png" alt="Gridlock" width="398" height="96" decoding="async"/>`;
 }
+function inviteOnlyBuild(){ return !!window.gridlockCloud && window.GRIDLOCK_CLOUD?.inviteOnly === true; }
 function promo(){
   const has = hasAccount();
+  const invited = inviteOnlyBuild();
   return `<div class="promo">
     ${contextWarning()}
     ${/* A restored season lands here now, not inside the app, so the notice
@@ -13109,10 +13111,11 @@ function promo(){
       ${window.gridlockApple ? `<button class="btn btn--lg btn--block" onclick="appleSignIn()">
            Sign in with Apple</button>
          <p class="note" style="margin:0">One tap, and Apple never tells us anything but that it is you.</p>` : ""}
-      <button class="btn ${window.gridlockApple ? "btn--ghost" : "btn--lg"} btn--block" onclick="set({mode:'${has ? "login" : "create"}',authSaid:''})">${
-        has ? "Sign in" : "Create your account"}</button>
-      <button class="btn btn--ghost btn--block" onclick="set({mode:'${has ? "create" : "login"}',authSaid:''})">${
-        has ? "Create a different account" : "I already have one"}</button>
+      ${invited ? `<p class="note auth-intro"><b>Invite-only beta</b> · Use the email address that received your invitation.</p>` : ""}
+      <button class="btn ${window.gridlockApple ? "btn--ghost" : "btn--lg"} btn--block" onclick="set({mode:'${has || invited ? "login" : "create"}',authSaid:''})">${
+        has || invited ? "Sign in" : "Create your account"}</button>
+      <button class="btn btn--ghost btn--block" onclick="set({mode:'${has || invited ? "create" : "login"}',authSaid:''})">${
+        invited ? "Create an invited account" : has ? "Create a different account" : "I already have one"}</button>
       ${/* No price claim and no account claim on the first screen, by the
              owner's decision. The page sells what the app does and nothing
              else. Nothing is lost that a coach needs: the store page carries
@@ -13160,7 +13163,8 @@ function authForm(){
          not your roster, not your scouting, not one tally.`
       : `It lives on this phone and nowhere else — there is no server to send it to, and nothing
          about you or your team ever leaves the device.`}</p>`}
-    ${S.authSaid ? `<p class="warn">${esc(S.authSaid)}</p>` : ""}
+    ${inviteOnlyBuild() ? `<p class="note auth-intro"><b>Invite-only beta.</b> ${make ? "Use your invited email. Confirm it from your inbox, then sign in here." : "Sign in with your invited email. If you just registered, confirm your email first."}</p>` : ""}
+    ${S.authSaid ? `<p class="warn" role="status">${esc(S.authSaid)}</p>` : ""}
     <div class="fld"><label for="em">Email</label><input id="em" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="coach@team.com" ${sending ? "disabled" : ""} ${onEnter("doAuth()")}/></div>
     <div class="fld"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="${make ? "new-password" : "current-password"}" autocapitalize="none" autocorrect="off" spellcheck="false"${make ? ' minlength="6"' : ""} placeholder="6 characters or more" ${onEnter("doAuth()")}/></div>
     <div class="btnrow">
@@ -13168,7 +13172,8 @@ function authForm(){
       <button type="button" class="btn btn--ghost" onclick="chooseAuth(null)">Back</button>
     </div>
     <button type="button" class="btn btn--quiet btn--block" onclick="chooseAuth('${make?"login":"create"}')">${
-      make ? "Already have one? Sign in" : "No account yet? Create one"}</button>
+      make ? "Already have one? Sign in" : inviteOnlyBuild() ? "Have an invitation? Create your account" : "No account yet? Create one"}</button>
+    ${inviteOnlyBuild() ? cloudPageLinks() : ""}
     ${window.gridlockCloud && !make
       ? `<button type="button" class="btn btn--quiet btn--block" onclick="sendReset()" ${sending ? "disabled" : ""}>${sending ? "Sending…" : "Forgot it? Email me a link"}</button>` : ""}
     <p class="note">${window.gridlockCloud
@@ -13224,10 +13229,12 @@ async function refreshAccountGrant(cloud = window.gridlockCloud, authAttempt = _
 window.refreshAccountAccess = () => refreshAccountGrant();
 const ACCOUNT_SAVE_SAID = "This phone could not save your sign-in. Free some space, then try again. Your season has not been removed.";
 window.chooseAuth = mode => {
+  const email = inviteOnlyBuild() && mode && document.getElementById("em")?.value;
   clearAccountGrant();
   ++_authAttempt; _recoveryUser = null; _recoveryBusy = false;
   try{ if(window.gridlockCloud && window.gridlockCloud.cancelRecovery) window.gridlockCloud.cancelRecovery(); }catch(e){}
   set({mode, authSaid:""});
+  if(email && document.getElementById("em")) document.getElementById("em").value = email;
 };
 function recoveryForm(){
   return `<form class="panel" method="post" action="#" novalidate onsubmit="event.preventDefault();completePasswordReset()">
@@ -13258,6 +13265,8 @@ window.gridlockHandleAuthUrl = async raw => {
     set({mode:"login", authSaid:r && r.ok && r.confirmed
       ? "Your email is confirmed. Sign in to continue."
       : (r && r.said) || "That link is no longer usable. Request a new password link, then open the newest email."});
+    if(r?.ok && r.confirmed && r.user?.email && document.getElementById("em"))
+      document.getElementById("em").value = r.user.email;
   }
   return true;
 };
@@ -13889,6 +13898,12 @@ let _lastAutoSync = 0, _syncEpoch = 0;
 let _syncTail = Promise.resolve(), _syncDeleting = false, _syncReviewing = false;
 let _syncTimer = null, _syncDirty = false, _syncSending = false, _syncStatusWrite = false;
 let _seasonReceiving = null, _seasonInputAt = 0, _seasonReceiveTimer = null;
+const SYNC_UNREACHABLE = "Can't reach your saved season. Your changes stay on this device. Sync will check again automatically.";
+function pauseForSignIn(r){
+  // Keep consent for this account. A fresh login still has to check both copies.
+  clearSyncRetry();
+  syncStatus({syncOn:false,syncSaid:r.said},syncCanPaint());
+}
 function clearSyncRetry(){clearTimeout(_syncTimer);_syncTimer=null;_syncDirty=false;}
 function syncStatus(data, paint = true){
   Object.assign(S,data);_syncStatusWrite=true;
@@ -13962,7 +13977,14 @@ async function sendSeason(manual){
     if(manual && _stale) syncStatus({syncSaid:"This tab has an older season. Your edits stay in its recovery copy. Open the current tab before syncing."},syncCanPaint());
     return;
   }
-  if(_seasonReceiving){ if(manual) _syncDirty=true; return; }
+  if(_seasonReceiving){
+    // A tap during a background read should not wait for the 90-second timer.
+    if(manual && sameSync(_seasonReceiving)){
+      _seasonReceiving.manual=true;
+      syncStatus({syncSaid:"Checking your account before sending…"},false);
+    }
+    return;
+  }
   const t = syncTicket(), capturedAt = Date.now();
   clearTimeout(_syncTimer);_syncTimer=null;_syncSending=true;_syncDirty=false;
   _lastAutoSync = Date.now();
@@ -13971,6 +13993,7 @@ async function sendSeason(manual){
   try{ r = await queueSeasonPush(t); }catch(e){ r = {ok:false, offline:true}; }
   _syncSending=false;
   if(!sameSync(t) || !syncAllowed()){scheduleSync();return;}
+  if(r?.signInRequired) return pauseForSignIn(r);
   if(r?.incoming){
     syncStatus({syncSaid:"Newer saved changes are waiting to open when you finish typing or recording. Get saved season opens them now."},seasonReceiveIdle());
     await receiveAccountSeason(); return;
@@ -14025,10 +14048,18 @@ async function receiveAccountSeason(){
   try{
     const r=await t.cloud.deviceSeason(raw);
     if(!deviceSeasonCurrent(t) || !syncAllowed() || _syncReviewing || _deviceChecking || _deviceChoice || snapshot !== deviceSeasonText() || !seasonReceiveIdle()) return;
-    if(!r?.ok) return; // A field without signal keeps working; the next check retries.
+    if(!r?.ok){
+      if(r?.signInRequired) return pauseForSignIn(r);
+      const message=r?.offline ? SYNC_UNREACHABLE : r?.said || "Could not check the saved season. Try Get saved season again.";
+      if(S.syncSaid !== message) syncStatus({syncSaid:message},false);
+      return;
+    }
     if(r.user?.id !== t.uid) return;
     if(r.known && r.base === r.revision && !r.removed && !r.missing){
-      if(r.unchanged) clearSyncRetry(); // Screen navigation is not a season edit.
+      if(r.unchanged){
+        clearSyncRetry(); // Screen navigation is not a season edit.
+        if(S.syncSaid===SYNC_UNREACHABLE) syncStatus({syncSaid:"Connected. Your saved season is up to date."},false);
+      }
       return;
     }
     if(r.known && r.unchanged && r.revision > r.base && !r.removed && !r.missing){
@@ -14041,7 +14072,11 @@ async function receiveAccountSeason(){
     syncYes(false); clearSyncRetry();
     syncStatus({syncOn:false,syncSaid:"Sync paused. Check the saved season in Account & backups › Get saved season. This device's changes and the account copy have not been replaced."});
   }catch(e){ /* Retry later; a failed read never authorizes a write. */ }
-  finally{ if(_seasonReceiving === t) _seasonReceiving=null; scheduleSync(); }
+  finally{
+    if(_seasonReceiving === t) _seasonReceiving=null;
+    if(t.manual && deviceSeasonCurrent(t) && syncAllowed()) await sendSeason(true);
+    else scheduleSync();
+  }
 }
 function receiveSeasonSoon(){
   if(!canFollowSeason() || !syncAllowed()) return;
@@ -22354,7 +22389,7 @@ function moreBody(k){
         <button class="btn btn--quiet" onclick="syncNow()">Sync now</button>
       </div>
       <p class="note">${S.syncAt ? "Last synced " + esc(new Date(S.syncAt).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})) + ". " : ""}New changes send automatically while the app is open and online, within 90 seconds. Tap Sync now before switching devices.</p>` : ""}
-    ${S.syncSaid ? `<p class="note" role="status" data-sync-status style="color:var(--accent-lit)">${esc(S.syncSaid)}</p>` : ""}
+    <p class="note" role="status" data-sync-status style="color:var(--accent-lit)">${esc(S.syncSaid || "")}</p>
     ${canFollowSeason() ? `<p class="note">With sync on, this device checks for saved changes when you return and every 30 seconds while the app is visible. Updates wait while you type or record. If both devices have changes, sync pauses and you choose which season to use. Get saved season checks now.</p>
       <button class="btn" onclick="continueDeviceSeason()">Get saved season</button>
       <details class="coach-terms"><summary>More backup options</summary><div class="sec__body">` : ""}
